@@ -109,7 +109,7 @@
   - 範囲の外（`outside`）
   - 範囲の境界ちょうど（内側として扱う）
   - 2 県が重なる場所（`unmatched`）
-  - 共有辺の上の点（`unmatched` でも 1 県でもよいが、例外を出さず、結果が決定的であること）
+  - 共有辺の上の点（必ず `unmatched`。実装時のレビューで仕様を確定した。spec の「判定ロジック」を参照）
 - [ ] lookup: `hitCodes` は、重なる場所で 2 件を返す。
 - [ ] tracker: 初回は 3 回で確定し、`isCrossing` は false。
 - [ ] tracker: A から B へ 3 回で確定すると、`crossingUntilMs()` は `now + 10000`。
