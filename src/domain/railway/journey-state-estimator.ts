@@ -3,6 +3,7 @@ import { LocationSample, FullSpeedState, TrackNavigationState } from '../models/
 import { JourneyState, RailwayLine, RouteMatch, Station, TrackSegment, TravelDirection, shouldDisplaySelectedRoute } from '../models/railway';
 import { calculateBearing, calculateHeadingDifference } from '../geo/heading';
 import { haversineDistance } from '../geo/distance';
+import { findClosestPointOnPolyline } from '../geo/polyline';
 import { RailwayDataRepository } from './repository';
 
 const DEFAULT_SEGMENT_LENGTH_METERS = 2000;
@@ -16,6 +17,11 @@ type SegmentProgress = {
  * DOWN側の別名(DIRECTION_B)も含めて「下り方向かどうか」を判定する。
  * 駅の割り当て・距離計算・方向名がすべて同じ判定を使うようにするためのヘルパー。
  */
+/** Below this speed a GPS-reported course is noise (stopped or creeping). */
+const MIN_HEADING_SPEED_MPS = 3;
+/** A bearing between two fixes needs at least this much movement (and more than the fix accuracy). */
+const MIN_BEARING_DISPLACEMENT_METERS = 20;
+
 export function isDownDirection(direction: TravelDirection): boolean {
   return direction === 'DOWN' || direction === 'DIRECTION_B';
 }
@@ -226,7 +232,9 @@ export class JourneyStateEstimator {
         const diff = calculateHeadingDifference(heading, segmentBearing);
 
         direction = diff < 90 ? 'UP' : 'DOWN';
-        this.headingDirection = direction;
+        if (this.isDirectionEvidence(sample, displayableMatch.selectedSegment, direction)) {
+          this.headingDirection = direction;
+        }
       }
     }
 
@@ -440,6 +448,42 @@ export class JourneyStateEstimator {
       lockState: match?.lockState,
       manualLockAway: match?.manualLockAway,
     };
+  }
+
+  /**
+   * Whether this sample's heading is trustworthy enough to *confirm* `direction` for the
+   * 登/降 gradient sign. Stricter than the direction estimate itself, which also runs on
+   * repeated render-tick samples, stationary headings and GPS jitter.
+   */
+  private isDirectionEvidence(sample: LocationSample, segment: TrackSegment, direction: TravelDirection): boolean {
+    const previous = this.lastSample;
+    if (previous && (sample === previous || sample.timestampMs <= previous.timestampMs)) return false;
+
+    let heading: number | null = null;
+    if (sample.headingDegrees !== null && sample.headingDegrees !== undefined) {
+      const reported = sample.headingDegrees;
+      const validHeading = Number.isFinite(reported) && reported >= 0 && reported < 360;
+      const moving = sample.speedMps !== null && sample.speedMps >= MIN_HEADING_SPEED_MPS;
+      if (validHeading && moving) heading = reported;
+    } else if (previous) {
+      const displacement = haversineDistance(previous.latitude, previous.longitude, sample.latitude, sample.longitude);
+      if (displacement >= Math.max(sample.accuracyMeters, MIN_BEARING_DISPLACEMENT_METERS)) {
+        heading = calculateBearing(previous.latitude, previous.longitude, sample.latitude, sample.longitude);
+      }
+    }
+    if (heading === null) return false;
+
+    // The direction estimate compares against the whole segment's chord, which on a
+    // horseshoe or S-curve can be more than 90° off the track under the train. Only
+    // confirm when the leg the train is actually on agrees.
+    const coords = segment.coordinates;
+    if (coords.length < 2) return false;
+    const closest = findClosestPointOnPolyline(sample.latitude, sample.longitude, coords);
+    const legIndex = Math.min(closest.segmentIndex, coords.length - 2);
+    const [legStart, legEnd] = [coords[legIndex], coords[legIndex + 1]];
+    const legBearing = calculateBearing(legStart[0], legStart[1], legEnd[0], legEnd[1]);
+    const localDirection: TravelDirection = calculateHeadingDifference(heading, legBearing) < 90 ? 'UP' : 'DOWN';
+    return localDirection === direction;
   }
 
   public reset(): void {
