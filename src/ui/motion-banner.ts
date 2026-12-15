@@ -13,7 +13,11 @@ const HIDDEN: MotionBannerView = { visible: false, message: '', buttonLabel: nul
 
 export const JUST_GRANTED_VISIBLE_MS = 3000;
 
-export function buildMotionBannerView(state: MotionPermissionState, phase: MotionBannerPhase): MotionBannerView {
+export function buildMotionBannerView(
+  state: MotionPermissionState,
+  phase: MotionBannerPhase,
+  detail: string | null = null
+): MotionBannerView {
   const requesting = phase === 'requesting';
   switch (state) {
     case 'granted':
@@ -22,9 +26,14 @@ export function buildMotionBannerView(state: MotionPermissionState, phase: Motio
       }
       return HIDDEN;
     case 'denied':
+      // Inside Even App the WebView answers the request itself (no iOS dialog, no
+      // per-app switch in Settings), and WebKit caches the answer for the app's
+      // lifetime, so a restart is the only thing the user can actually try.
       return {
         visible: true,
-        message: '許可されませんでした。端末の設定で Even App のモーションアクセスを許可してください',
+        message:
+          'モーションセンサーの利用が許可されませんでした。再試行しても変わらない場合は Even App を再起動してください' +
+          (detail ? `（詳細: ${detail}）` : ''),
         buttonLabel: '再試行',
         buttonDisabled: requesting,
       };
@@ -57,6 +66,7 @@ export type MotionPermissionSource = {
   getPermissionStatus(): MotionPermissionState;
   onPermissionChange(listener: (state: MotionPermissionState) => void): () => void;
   requestPermission(): Promise<boolean>;
+  getLastPermissionDetail?(): string | null;
 };
 
 export type MotionBannerControllerDeps = {
@@ -90,7 +100,7 @@ export function createMotionBannerController(deps: MotionBannerControllerDeps): 
   const view = () => {
     const state =
       phase === 'requesting' && requestingFrom !== null ? requestingFrom : deps.provider.getPermissionStatus();
-    return buildMotionBannerView(state, phase);
+    return buildMotionBannerView(state, phase, deps.provider.getLastPermissionDetail?.() ?? null);
   };
   const emit = () => {
     const v = view();
