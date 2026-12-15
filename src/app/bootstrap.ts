@@ -7,6 +7,10 @@ import { AdaptiveLocationProvider, isEvenAppRuntime } from '../infrastructure/ge
 import { DEFAULT_BRIDGE_READY_TIMEOUT_MS, waitForEvenAppBridgeWithin } from '../infrastructure/even-app/bridge-ready';
 import { HybridEvenG2Adapter } from '../infrastructure/even-g2/even-g2-adapter';
 import { EstimationLogger } from '../infrastructure/logging/logger';
+import { parseAdminBoundaryFile } from '../domain/area/admin-boundary-file';
+import { PolygonAreaLookup } from '../domain/area/polygon-area-lookup';
+import type { AdministrativeAreaLookup } from '../domain/area/types';
+import prefectureBoundaries from '../data/admin/prefectures.json';
 import { AppController } from './app-controller';
 import { HudViewModel } from '../domain/models/hud';
 import { createTelemetrySessionId, readTelemetryConfig } from '../config/telemetry-config';
@@ -17,6 +21,20 @@ import {
   type CampaignQualificationStore,
   IndexedDbCampaignQualificationStore,
 } from '../infrastructure/telemetry/qualification-store';
+
+/**
+ * Builds the prefecture lookup from the bundled boundary data. A broken file
+ * only disables the prefecture display; the railway HUD keeps working. The
+ * warning text is fixed on purpose so no error detail leaks into the console.
+ */
+export function createAreaLookup(raw: unknown): AdministrativeAreaLookup | undefined {
+  try {
+    return new PolygonAreaLookup(parseAdminBoundaryFile(raw));
+  } catch {
+    console.warn('Prefecture boundary data could not be loaded; prefecture display is disabled.');
+    return undefined;
+  }
+}
 
 export type AppBootstrapResult = {
   controller: AppController;
@@ -91,7 +109,8 @@ export async function bootstrapApp(
     db,
     evenG2Adapter,
     logger,
-    config
+    config,
+    { areaLookup: createAreaLookup(prefectureBoundaries) }
   );
 
   return {

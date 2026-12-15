@@ -164,6 +164,17 @@ body {
   text-align: right;
 }
 
+.status-row-area {
+  margin-top: 8px;
+  justify-content: flex-start;
+}
+
+.status-area {
+  font-size: 16px;
+  font-weight: 600;
+  color: #8b949e;
+}
+
 .status-ok {
   color: #3fb950;
 }
@@ -321,6 +332,15 @@ body {
   text-decoration: none;
   padding: 8px 4px;
   font-size: 15px;
+}
+
+.data-attribution {
+  margin-top: 16px;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #8b949e;
+  overflow-wrap: anywhere;
 }
 
 .motion-banner {
@@ -588,6 +608,14 @@ body {
   align-items: center;
   font-size: 18px;
   font-weight: 500;
+}
+
+.footer-area {
+  position: absolute;
+  left: 368px;
+  width: 160px;
+  text-align: left;
+  white-space: nowrap;
 }
 
 /* Brightness Hierarchy Classes */

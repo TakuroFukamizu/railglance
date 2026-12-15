@@ -68,6 +68,7 @@ Even App の WebView に表示されるスマートフォン側画面（Control 
 ├──────────────────────────┤
 │ 小田急小田原線      上り  │  ← 現在の乗車カード 1 行目: 路線 + 方向
 │ 93 km/h            GPS ● │  ← 2 行目: 速度 + 補足状態
+│ 東京都                   │  ← 3 行目: 都道府県（未確定・範囲外では非表示。Issue #54）
 └──────────────────────────┘
         [ 路線を再検出 ]      ← 候補があるときだけ下に候補リストを展開
 ┌──────────────────────────┐
@@ -90,6 +91,7 @@ Even App の WebView に表示されるスマートフォン側画面（Control 
 | --- | --- | --- |
 | 1 | `header.lineName` | `header.serviceOrDirection` |
 | 2 | `speed.displaySpeedKmhText` + ` km/h`。`speed.isEstimated` のとき先頭に `~` | `footer.statusRight`（+ データ同期の追記） |
+| 3 | `formatAreaText(area)`（`東京都`、県境越えの直後は `→神奈川県`）。空文字のときは行ごと非表示 | （なし） |
 
 - 速度の空白化（`--`）や路線名の「路線判定中」などの文言は `HudRenderer` が `HudViewModel` に入れた値をそのまま使う。
   ホーム側では `statusMode` や路線状態から速度や文言を推測しない。

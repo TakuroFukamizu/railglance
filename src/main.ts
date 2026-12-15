@@ -27,13 +27,15 @@ import { DEFAULT_TRACKING_CONFIG } from './config/tracking-config';
 import { formatBuildInfo, readBuildInfo } from './config/build-info';
 import type { DatasetSyncStatus } from './infrastructure/storage/dexie-railway-database';
 import { createRouter, VIEW_NAMES, type ViewElement, type ViewName } from './ui/router';
-import { buildHomeStatusView, type StatusTone } from './ui/home-status-card';
+import { applyHomeAreaRow, buildHomeStatusView, type StatusTone } from './ui/home-status-card';
 import {
   buildRouteCandidateItems,
   planRouteCandidateRender,
   shouldShowRouteCandidates,
   type RouteCandidateItem,
 } from './ui/route-candidates';
+import { formatAreaText } from './domain/area/format-area-text';
+import { AREA_DEMO_POINTS } from './ui/area-demo-points';
 import { createMotionBannerController } from './ui/motion-banner';
 import { attachPreviewScaler } from './ui/hud-preview-scale';
 import { createDebugViewCoordinator } from './ui/debug-view';
@@ -108,6 +110,7 @@ function updateViewportDOM(model: HudViewModel): void {
   const nextStationEl = document.getElementById('hud-next-station');
   const distNextEl = document.getElementById('hud-dist-next');
   const footerRightEl = document.getElementById('hud-footer-right');
+  const areaEl = document.getElementById('hud-area');
 
   if (lineNameEl) lineNameEl.textContent = model.header.lineName;
   if (serviceEl) serviceEl.textContent = model.header.serviceOrDirection;
@@ -131,6 +134,7 @@ function updateViewportDOM(model: HudViewModel): void {
 
   if (distNextEl) distNextEl.textContent = model.segment.distanceToNextText;
   if (footerRightEl) footerRightEl.textContent = model.footer.statusRight;
+  if (areaEl) areaEl.textContent = formatAreaText(model.area);
 }
 
 const STATUS_TONES: StatusTone[] = ['ok', 'warn', 'alert'];
@@ -148,6 +152,9 @@ function renderHomeStatus(model: HudViewModel | null, sync?: DatasetSyncStatus):
     right.textContent = view.statusText;
     for (const tone of STATUS_TONES) right.classList.toggle(`status-${tone}`, tone === view.tone);
   }
+  const areaRow = document.getElementById('status-area-row');
+  const areaLabel = document.getElementById('status-area');
+  if (areaRow && areaLabel) applyHomeAreaRow(view, areaRow, areaLabel);
 }
 
 function renderBuildInfo(): void {
@@ -545,6 +552,10 @@ async function init() {
 
   document.getElementById('btn-replay-odakyu')?.addEventListener('click', () => {
     void controller.switchLocationProvider(new DemoGpsReplayerProvider(ODAKYU_DEMO_POINTS));
+  });
+
+  document.getElementById('btn-replay-area')?.addEventListener('click', () => {
+    void controller.switchLocationProvider(new DemoGpsReplayerProvider(AREA_DEMO_POINTS));
   });
 
   document.getElementById('btn-replay-shinkansen')?.addEventListener('click', () => {

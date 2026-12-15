@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildHomeStatusView } from '../../src/ui/home-status-card';
+import { applyHomeAreaRow, buildHomeStatusView } from '../../src/ui/home-status-card';
 import type { HudStatusMode, HudViewModel } from '../../src/domain/models/hud';
 import type { DatasetSyncStatus } from '../../src/infrastructure/storage/dexie-railway-database';
 
@@ -31,6 +31,7 @@ describe('buildHomeStatusView', () => {
       speedText: '-- km/h',
       statusText: '測位中',
       tone: 'alert',
+      areaText: '',
     });
   });
 
@@ -93,5 +94,27 @@ describe('buildHomeStatusView', () => {
 
   it('appends the sync suffix to the placeholder as well', () => {
     expect(buildHomeStatusView(null, sync({ status: 'downloading' })).statusText).toBe('測位中 · データ取得中');
+  });
+});
+
+describe('area row', () => {
+  it('builds areaText from the model', () => {
+    expect(buildHomeStatusView(model({ area: { prefectureName: '東京都', isCrossing: false } })).areaText).toBe('東京都');
+    expect(buildHomeStatusView(model({ area: { prefectureName: '東京都', isCrossing: true } })).areaText).toBe('→東京都');
+    expect(buildHomeStatusView(model({ area: { prefectureName: null, isCrossing: false } })).areaText).toBe('');
+    expect(buildHomeStatusView(model()).areaText).toBe('');
+    expect(buildHomeStatusView(null).areaText).toBe('');
+  });
+
+  it('applyHomeAreaRow toggles hidden and label text', () => {
+    const row = { hidden: true };
+    const label: { textContent: string | null } = { textContent: null };
+    const view = (areaText: string) => ({ ...buildHomeStatusView(null), areaText });
+    applyHomeAreaRow(view(''), row, label);
+    expect([row.hidden, label.textContent]).toEqual([true, '']);
+    applyHomeAreaRow(view('東京都'), row, label);
+    expect([row.hidden, label.textContent]).toEqual([false, '東京都']);
+    applyHomeAreaRow(view(''), row, label);
+    expect([row.hidden, label.textContent]).toEqual([true, '']);
   });
 });
