@@ -5,6 +5,7 @@ import { HudViewModel } from '../domain/models/hud';
 import { SpeedEstimator } from '../domain/speed/speed-estimator';
 import { MapMatcher } from '../domain/railway/map-matcher';
 import { JourneyStateEstimator } from '../domain/railway/journey-state-estimator';
+import { TrackConditionEstimator } from '../domain/railway/track-condition-estimator';
 import { RailwayDataRepository } from '../domain/railway/repository';
 import { EvenG2Adapter } from '../infrastructure/even-g2/even-g2-adapter';
 import { HudRenderer } from '../infrastructure/even-g2/hud-renderer';
@@ -91,6 +92,7 @@ export class AppController {
 
   private speedEstimator: SpeedEstimator;
   private hudRenderer: HudRenderer;
+  private trackConditionEstimator = new TrackConditionEstimator();
   private renderTimerId: any = null;
   private isRunning = false;
   private isConnectingEvenG2 = false;
@@ -177,6 +179,7 @@ export class AppController {
     this.mapMatcher.startManualReacquire(nowMs);
     this.flushRouteLockEvents(nowMs);
     this.journeyEstimator.invalidateRoute();
+    this.trackConditionEstimator.reset();
     this.speedEstimator.getNavStateEstimator().clearRoute();
     if (this.latestSample) {
       await this.onLocationUpdate(this.latestSample);
@@ -199,6 +202,7 @@ export class AppController {
     this.mapMatcher.unlockManualRoute(nowMs);
     this.flushRouteLockEvents(nowMs);
     this.journeyEstimator.invalidateRoute();
+    this.trackConditionEstimator.reset();
     this.speedEstimator.getNavStateEstimator().clearRoute();
     this.currentMatch = null;
     if (this.latestSample) {
@@ -434,6 +438,7 @@ export class AppController {
   private resetEstimationState(): void {
     this.speedEstimator.reset();
     this.journeyEstimator.reset();
+    this.trackConditionEstimator.reset();
     this.mapMatcher.reset();
     this.latestSample = null;
     this.currentMatch = null;
@@ -573,10 +578,18 @@ export class AppController {
       this.currentJourney.status = 'GPS_UNAVAILABLE';
     }
 
+    const trackCondition = this.trackConditionEstimator.update({
+      segment: currentSeg,
+      navState: this.currentFullSpeedState.navState,
+      journey: this.currentJourney,
+      nowMs: now,
+    });
+
     this.currentViewModel = this.hudRenderer.createViewModel(
       this.currentFullSpeedState,
       this.currentJourney,
-      now
+      now,
+      trackCondition
     );
 
     // render() is non-blocking for Glass BLE (coalesced flush). Do not let a
@@ -594,6 +607,7 @@ export class AppController {
       match: this.currentMatch,
       journey: this.currentJourney,
       hudViewModel: this.currentViewModel,
+      trackCondition,
       bridgeConnected: this.evenG2Adapter.isBridgeConnected?.() ?? false,
       lastImageResult: this.evenG2Adapter.getLastImageResult(),
       bridgeStalled: bridge?.operation.stalled,
