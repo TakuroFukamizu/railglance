@@ -9,6 +9,7 @@
     "sim": "evenhub-simulator http://localhost:5173",
     "qr": "evenhub qr",
     "build": "tsc && vite build",
+    "build:admin": "tsx src/scripts/build-admin-boundaries.ts",
     "build:data": "tsx src/scripts/build-kanto-dataset.ts",
     "build:data:sample": "tsx src/scripts/build-kanto-dataset.ts --allow-sample",
     "fixture:route-edge": "tsx src/scripts/build-route-edge-fixture.ts",
