@@ -908,3 +908,61 @@ describe('JourneyStateEstimator - direction label without curated direction name
     expect(state.directionName).toBe('下り');
   });
 });
+
+describe('JourneyStateEstimator - direction confirmation', () => {
+  const LINE: RailwayLine = { id: 'line-1', operatorId: 'odakyu', name: '小田急線' };
+  const MATCH: RouteMatch = {
+    selectedLine: LINE,
+    selectedSegment: SEG_1,
+    confidence: 0.9,
+    candidates: [],
+    timestampMs: 10000,
+  };
+
+  const sampleWithHeading = (headingDegrees: number | null): LocationSample => ({
+    latitude: 35.466,
+    longitude: 139.395,
+    accuracyMeters: 10,
+    speedMps: 25,
+    headingDegrees,
+    timestampMs: 10000,
+  });
+
+  const navState = (direction: 'UP' | 'DOWN' | 'UNKNOWN'): TrackNavigationState => ({
+    ...buildNavState('UP', 1500, SEG_1.id),
+    direction,
+  });
+
+  it('marks direction confirmed when derived from heading', async () => {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+
+    const state = await estimator.update(sampleWithHeading(30), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+
+    expect(state.direction).toBe('UP');
+    expect(state.directionConfirmed).toBe(true);
+  });
+
+  it('does not treat the defaulted UP as confirmed on the next tick', async () => {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+
+    const first = await estimator.update(sampleWithHeading(null), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+    expect(first.direction).toBe('UP');
+    expect(first.directionConfirmed).toBe(false);
+
+    // The controller feeds the defaulted UP back through navState; it must stay unconfirmed.
+    const second = await estimator.update(null, MATCH, DUMMY_SPEED_STATE, navState('UP'), SEG_1);
+    expect(second.direction).toBe('UP');
+    expect(second.directionConfirmed).toBe(false);
+  });
+
+  it('clears confirmation on invalidateRoute', async () => {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    await estimator.update(sampleWithHeading(30), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+
+    estimator.invalidateRoute();
+    const state = await estimator.update(null, MATCH, DUMMY_SPEED_STATE, navState('UP'), SEG_1);
+
+    expect(state.direction).toBe('UP');
+    expect(state.directionConfirmed).toBe(false);
+  });
+});

@@ -220,6 +220,8 @@ export type RouteMatch = {
 export type JourneyState = {
   line: RailwayLine | null;
   direction: TravelDirection;
+  /** True only when `direction` came from a GPS heading during this route lock, not from the 'UP' default. */
+  directionConfirmed?: boolean;
   directionName: string | null;
   previousStation: Station | null;
   nextStation: Station | null;

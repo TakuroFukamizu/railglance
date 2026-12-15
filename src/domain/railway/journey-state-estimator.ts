@@ -103,6 +103,7 @@ export function resolveDirectionName(
 export class JourneyStateEstimator {
   private lastSample: LocationSample | null = null;
   private lastConfirmedDirection: TravelDirection = 'UNKNOWN';
+  private headingDirection: TravelDirection = 'UNKNOWN';
   private cachedLine: RailwayLine | null = null;
   private lastMatchTimestampMs: number | null = null;
 
@@ -145,6 +146,7 @@ export class JourneyStateEstimator {
       return {
         line: null,
         direction: 'UNKNOWN',
+        directionConfirmed: false,
         directionName: null,
         previousStation: null,
         nextStation: null,
@@ -164,6 +166,7 @@ export class JourneyStateEstimator {
       return {
         line: null,
         direction: 'UNKNOWN',
+        directionConfirmed: false,
         directionName: null,
         previousStation: null,
         nextStation: null,
@@ -190,6 +193,7 @@ export class JourneyStateEstimator {
       return {
         line: null,
         direction: 'UNKNOWN',
+        directionConfirmed: false,
         directionName: null,
         previousStation: null,
         nextStation: null,
@@ -222,6 +226,7 @@ export class JourneyStateEstimator {
         const diff = calculateHeadingDifference(heading, segmentBearing);
 
         direction = diff < 90 ? 'UP' : 'DOWN';
+        this.headingDirection = direction;
       }
     }
 
@@ -235,6 +240,10 @@ export class JourneyStateEstimator {
     } else {
       direction = 'UP';
     }
+    // Only a direction that some GPS heading produced counts as confirmed. The 'UP' default
+    // above is fed back through navState by the controller, so without this it would read
+    // as confirmed on the next tick and could show 登/降 the wrong way round.
+    const directionConfirmed = this.headingDirection !== 'UNKNOWN' && this.headingDirection === direction;
 
     if (sample) {
       this.lastSample = sample;
@@ -246,6 +255,7 @@ export class JourneyStateEstimator {
       return {
         line: selectedLine,
         direction,
+        directionConfirmed,
         directionName: null,
         previousStation: null,
         nextStation: null,
@@ -418,6 +428,7 @@ export class JourneyStateEstimator {
     return {
       line: selectedLine,
       direction,
+      directionConfirmed,
       directionName,
       previousStation,
       nextStation,
@@ -434,12 +445,14 @@ export class JourneyStateEstimator {
   public reset(): void {
     this.lastSample = null;
     this.lastConfirmedDirection = 'UNKNOWN';
+    this.headingDirection = 'UNKNOWN';
     this.cachedLine = null;
     this.lastMatchTimestampMs = null;
   }
 
   public invalidateRoute(): void {
     this.lastConfirmedDirection = 'UNKNOWN';
+    this.headingDirection = 'UNKNOWN';
     this.cachedLine = null;
     this.lastMatchTimestampMs = null;
   }
