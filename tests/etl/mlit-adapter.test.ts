@@ -644,6 +644,48 @@ describe('MlitRailwayAdapter', () => {
     }
   });
 
+  // 田町 on the 東海道線: the station has two neighbours, but the section on the far side ends
+  // hundreds of metres off this track, so nothing meets this section at the platform centre.
+  it('runs on to the far end when nothing arrives from the other side on this track', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        platformFeature('中間', '002', 139, 35.01, 35.01135, 35.0127),
+        stationFeature('終点', '003', 139.0033, 35.0227),
+      ],
+      [
+        sectionFeature([[139, 35], [139, 35.005], [139, 35.009]]),
+        // Leaves 中間 about 300 m east of the platform.
+        sectionFeature([[139.0033, 35.0137], [139.0033, 35.018], [139.0033, 35.0227]]),
+      ],
+    );
+
+    expect(result.segments).toHaveLength(2);
+    const before = segmentBetween(result.segments, result.stations, '始点', '中間');
+    expect(before[before.length - 1][0]).toBeCloseTo(35.0127, 4);
+  });
+
+  // 東松原 on the 井の頭線: both sections stop at the edges of a 98 m platform, so each is less
+  // than 50 m from the centre, but together they still leave the whole platform uncovered.
+  it('closes a short platform between two sections that stop at its edges', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        // 89 m platform from 35.0100 to 35.0108.
+        platformFeature('中間', '002', 139, 35.01, 35.0104, 35.0108),
+        stationFeature('終点', '003', 139, 35.0208),
+      ],
+      [
+        sectionFeature([[139, 35], [139, 35.005], [139, 35.01]]),
+        sectionFeature([[139, 35.0108], [139, 35.015], [139, 35.0208]]),
+      ],
+    );
+
+    const before = segmentBetween(result.segments, result.stations, '始点', '中間');
+    const after = segmentBetween(result.segments, result.stations, '中間', '終点');
+    expect(Math.abs(northSouthMeters(before[before.length - 1][0], after[0][0]))).toBeLessThan(5);
+  });
+
   it('does not extend when the end tangent points wide of the platform', async () => {
     const result = await loadFixture(
       [
