@@ -648,6 +648,10 @@ export class AppController {
       this.toNavigationDirection(this.currentJourney.direction)
     );
 
+    // Without a candidate there is no RouteMatch to carry the manual search state.
+    if (!this.currentMatch && this.mapMatcher.getLockState?.() === 'REACQUIRING') {
+      this.currentJourney.lockState = 'REACQUIRING';
+    }
     if (!this.currentFullSpeedState.isValid) {
       this.currentJourney.status = 'GPS_UNAVAILABLE';
     }

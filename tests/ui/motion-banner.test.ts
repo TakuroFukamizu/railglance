@@ -38,6 +38,31 @@ describe('buildMotionBannerView', () => {
     expect(view.buttonLabel).toBe('再試行');
   });
 
+  it('does not send the user to a motion toggle that iOS Settings never shows for Even App', () => {
+    // Issue #84: the Even App WebView decides itself; there is no per-app motion switch.
+    const view = buildMotionBannerView('denied', 'idle');
+    expect(view.message).not.toContain('端末の設定');
+  });
+
+  it('says Even App itself refuses when the WebView resolved denied without a prompt', () => {
+    // Confirmed on device (#84): denied without a dialog, unchanged after an Even App restart.
+    const view = buildMotionBannerView('denied', 'idle', 'resolved:denied');
+    expect(view.message).toContain('Even App がモーションセンサーの利用を許可していない');
+    expect(view.message).not.toContain('再起動');
+  });
+
+  it('keeps a generic denial for other outcomes', () => {
+    const view = buildMotionBannerView('denied', 'idle', 'rejected:NotAllowedError');
+    expect(view.message).toContain('許可されませんでした');
+    expect(view.message).not.toContain('Even App がモーションセンサーの利用を許可していない');
+  });
+
+  it('appends the raw outcome to the denial so testers can report it', () => {
+    expect(buildMotionBannerView('denied', 'idle', 'resolved:denied').message).toContain('（詳細: resolved:denied）');
+    expect(buildMotionBannerView('denied', 'idle', null).message).not.toContain('詳細');
+    expect(buildMotionBannerView('unknown', 'idle', 'resolved:denied').message).not.toContain('詳細');
+  });
+
   it.each<[MotionPermissionState, string]>([
     ['unsupported', 'この端末ではモーションセンサーを利用できません'],
     ['insecure-context', '安全な接続（https）でないためモーションセンサーを利用できません'],
@@ -56,6 +81,7 @@ describe('createMotionBannerController', () => {
     getPermissionStatus(): MotionPermissionState;
     onPermissionChange(cb: (s: MotionPermissionState) => void): () => void;
     requestPermission: () => Promise<boolean>;
+    getLastPermissionDetail?: () => string | null;
     set(next: MotionPermissionState): void;
   };
 
@@ -156,6 +182,45 @@ describe('createMotionBannerController', () => {
     release();
     await pending;
     expect(controller.getView()).toMatchObject({ buttonLabel: '再試行', buttonDisabled: false });
+  });
+
+  it('starts the native request synchronously inside request() to keep the tap gesture', () => {
+    const provider = fakeProvider('unknown', 'granted');
+    const requestPermission = vi.fn(() => new Promise<boolean>(() => {}));
+    provider.requestPermission = requestPermission;
+    const controller = createMotionBannerController({ provider });
+    void controller.request();
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the provider detail with the denial', async () => {
+    const provider = fakeProvider('unknown', 'denied');
+    provider.getLastPermissionDetail = () => 'resolved:denied';
+    const controller = createMotionBannerController({ provider });
+    await controller.request();
+    expect(controller.getView().message).toContain('（詳細: resolved:denied）');
+  });
+
+  it('keeps the previous detail while a retry is in flight', async () => {
+    const provider = fakeProvider('denied', 'denied');
+    let detail = 'resolved:denied';
+    provider.getLastPermissionDetail = () => detail;
+    let release: () => void = () => {};
+    provider.requestPermission = async () => {
+      detail = 'rejected:NotAllowedError';
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return false;
+    };
+    const controller = createMotionBannerController({ provider });
+
+    const pending = controller.request();
+    expect(controller.getView().message).toContain('（詳細: resolved:denied）');
+
+    release();
+    await pending;
+    expect(controller.getView().message).toContain('（詳細: rejected:NotAllowedError）');
   });
 
   it('returns to idle with the denial wording when denied', async () => {

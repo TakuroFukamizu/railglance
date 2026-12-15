@@ -40,7 +40,10 @@ export class CoverageReporter {
     segments: TrackSegment[],
     tiles: Map<string, H3TileData>
   ): CoverageReportData {
-    const targetPrefectures = ['東京都', '神奈川県', '埼玉県', '千葉県', '茨城県', '栃木県', '群馬県'];
+    const targetPrefectures = [
+      '東京都', '神奈川県', '埼玉県', '千葉県', '茨城県', '栃木県', '群馬県',
+      '静岡県', '愛知県', '岐阜県', '滋賀県', '京都府', '大阪府',
+    ];
 
     const operators = new Set(lines.map((l) => l.operatorName || l.operatorId));
 
@@ -96,10 +99,10 @@ export class CoverageReporter {
   }
 
   public renderMarkdownReport(report: CoverageReportData): string {
-    return `# 関東圏 鉄道データ配信対象レポート (v${report.version})
+    return `# 関東圏・東海道線沿線（大阪〜関東） 鉄道データ配信対象レポート (v${report.version})
 
 * **生成日時**: ${report.generatedAt}
-* **抽出対象地域**: 1都6県 (${report.targetPrefectures.join(', ')}) ＋ 県境バッファ
+* **抽出対象地域**: 関東圏・東海道線沿線とその周辺（${report.targetPrefectures.join(', ')}）
 * **収録条件**: 駅2件以上・駅間線形1件以上を持ち、トポロジー品質ゲートを通過した路線のみ
 
 ---

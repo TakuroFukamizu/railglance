@@ -22,6 +22,10 @@ export class DeviceMotionSensorFusionProvider implements SensorFusionProvider {
   private isStoppedInferred = false;
   private permissionStatus: MotionPermissionState = 'unknown';
   private permissionListeners: Array<(state: MotionPermissionState) => void> = [];
+  // What the WebView actually answered on the last request ('resolved:<state>' or
+  // 'rejected:<error name>'). 'denied' alone cannot tell a host-side refusal from a
+  // missing user gesture, and that difference decides where a fix has to go.
+  private lastPermissionDetail: string | null = null;
 
   constructor() {
     this.startListening();
@@ -63,8 +67,10 @@ export class DeviceMotionSensorFusionProvider implements SensorFusionProvider {
     try {
       const DeviceMotionEventAny = DeviceMotionEvent as any;
       if (typeof DeviceMotionEventAny.requestPermission === 'function') {
+        // Must stay the first await: WebKit only prompts while the tap gesture is live.
         const state = await DeviceMotionEventAny.requestPermission();
         console.log('[SensorFusion] DeviceMotionEvent.requestPermission returned:', state);
+        this.lastPermissionDetail = this.describeOutcome(`resolved:${String(state)}`);
 
         if (state === 'granted') {
           this.setPermissionStatus('granted');
@@ -84,6 +90,11 @@ export class DeviceMotionSensorFusionProvider implements SensorFusionProvider {
       return true;
     } catch (err) {
       console.warn('[SensorFusion] Exception during requestPermission:', err);
+      // DOMException is not an Error subclass on every WebKit, so read the name structurally.
+      const errorName = (err as { name?: unknown } | null)?.name;
+      this.lastPermissionDetail = this.describeOutcome(
+        `rejected:${typeof errorName === 'string' ? errorName : String(err)}`
+      );
       // Fallback check if events arrive anyway
       await new Promise((res) => setTimeout(res, 200));
       if (this.hasReceivedEvent) {
@@ -93,6 +104,20 @@ export class DeviceMotionSensorFusionProvider implements SensorFusionProvider {
       this.setPermissionStatus('denied');
       return false;
     }
+  }
+
+  /**
+   * WebKit also resolves 'denied' without asking anyone when the document is framed
+   * without the accelerometer/gyroscope permissions policy, so note framing too.
+   */
+  private describeOutcome(outcome: string): string {
+    let framed = false;
+    try {
+      framed = window.top !== window.self;
+    } catch {
+      framed = true;
+    }
+    return framed ? `${outcome},framed` : outcome;
   }
 
   private startListening(): void {
@@ -210,6 +235,11 @@ export class DeviceMotionSensorFusionProvider implements SensorFusionProvider {
 
   public getPermissionStatus(): MotionPermissionState {
     return this.permissionStatus;
+  }
+
+  /** Raw outcome of the last native permission request, or null if none was made. */
+  public getLastPermissionDetail(): string | null {
+    return this.lastPermissionDetail;
   }
 
   public async estimateSpeed(): Promise<SpeedEstimate> {

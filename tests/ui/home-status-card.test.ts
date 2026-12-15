@@ -92,6 +92,12 @@ describe('buildHomeStatusView', () => {
     expect(buildHomeStatusView(model(), status).statusText).toBe('GPS');
   });
 
+  it('explains an empty remote tile neighbourhood while keeping the measured speed', () => {
+    const view = buildHomeStatusView(model(), sync({ nearbyTilesMissing: true }));
+    expect(view.statusText).toContain('周辺の配信データなし');
+    expect(view.speedText).toBe('93 km/h');
+  });
+
   it('appends the sync suffix to the placeholder as well', () => {
     expect(buildHomeStatusView(null, sync({ status: 'downloading' })).statusText).toBe('測位中 · データ取得中');
   });
