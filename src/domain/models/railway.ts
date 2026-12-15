@@ -32,6 +32,35 @@ export type Station = {
   provenance?: DataProvenance[];
 };
 
+/**
+ * How a curve/gradient value was obtained. Only 'authoritative' and 'curated' values are
+ * fit for the HUD in Phase A (docs/CURVE_RADIUS_AND_GRADIENT_DESIGN.md).
+ */
+export type AlignmentValueKind = 'authoritative' | 'curated' | 'map-derived' | 'dem-derived';
+
+/** A curve over [startOffsetMeters, endOffsetMeters) measured from the segment's from-station end. */
+export type CurveSection = {
+  id: string;
+  startOffsetMeters: number;
+  endOffsetMeters: number;
+  minRadiusMeters: number;
+  turnDirection?: 'LEFT' | 'RIGHT' | 'MIXED';
+  valueKind: AlignmentValueKind;
+  confidence: number;
+  provenance?: DataProvenance[];
+};
+
+/** A constant gradient over [startOffsetMeters, endOffsetMeters); positive climbs in the from -> to direction. */
+export type GradientSection = {
+  id: string;
+  startOffsetMeters: number;
+  endOffsetMeters: number;
+  gradientPermilleForward: number;
+  valueKind: AlignmentValueKind;
+  confidence: number;
+  provenance?: DataProvenance[];
+};
+
 export type TrackSegment = {
   id: string;
   lineId: string;
@@ -45,6 +74,8 @@ export type TrackSegment = {
   previousSegmentIds?: string[];
   nextSegmentIds?: string[];
   provenance?: DataProvenance[];
+  curveSections?: CurveSection[];
+  gradientSections?: GradientSection[];
 };
 
 export type DatasetMetadata = {

@@ -1,5 +1,7 @@
 import { H3TileData } from '../../etl/h3-tiler';
 import { MLIT_SOURCE_ID } from '../../domain/models/provenance';
+import { haversineDistance } from '../../domain/geo/distance';
+import { validateCurveSections, validateGradientSections } from '../../domain/railway/track-alignment';
 
 export const RAILWAY_DATASET_SCHEMA_VERSION = '1.1.0';
 
@@ -26,6 +28,40 @@ export type RailwayDatasetManifest = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function segmentLengthMeters(segment: Record<string, unknown>): number {
+  if (typeof segment.lengthMeters === 'number' && Number.isFinite(segment.lengthMeters)) {
+    return segment.lengthMeters;
+  }
+  const coordinates = segment.coordinates as Array<[number, number]>;
+  let meters = 0;
+  for (let index = 1; index < coordinates.length; index++) {
+    const [fromLat, fromLon] = coordinates[index - 1];
+    const [toLat, toLon] = coordinates[index];
+    meters += haversineDistance(fromLat, fromLon, toLat, toLon);
+  }
+  return meters;
+}
+
+/**
+ * Curve/gradient sections are optional display data. A bad section array disables the
+ * track-geometry display for that segment only; it must not take route matching down
+ * with it by rejecting the whole tile.
+ */
+function dropInvalidAlignmentSections(segment: Record<string, unknown>): void {
+  if (segment.curveSections === undefined && segment.gradientSections === undefined) return;
+  const lengthMeters = segmentLengthMeters(segment);
+  if (segment.curveSections !== undefined) {
+    const curves = validateCurveSections(segment.curveSections, lengthMeters);
+    if (curves) segment.curveSections = curves;
+    else delete segment.curveSections;
+  }
+  if (segment.gradientSections !== undefined) {
+    const gradients = validateGradientSections(segment.gradientSections, lengthMeters);
+    if (gradients) segment.gradientSections = gradients;
+    else delete segment.gradientSections;
+  }
 }
 
 function requireString(record: Record<string, unknown>, key: string): string {
@@ -157,6 +193,7 @@ export function parseH3TileData(value: unknown, expectedCellId: string): H3TileD
         throw new Error('H3 tile segment coordinates must contain finite [latitude, longitude] pairs');
       }
     }
+    dropInvalidAlignmentSections(segment);
   }
 
   return value as H3TileData;
