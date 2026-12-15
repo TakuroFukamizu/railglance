@@ -20,6 +20,30 @@ function inRing(ring: number[], latitude: number, longitude: number): boolean {
   return inside;
 }
 
+/** Tolerance, in degrees, for treating a point as lying on a ring edge. */
+const EDGE_EPSILON = 1e-9;
+
+/** True when the point lies on any edge (endpoints included) of the flat [lon, lat, ...] ring. */
+function onRingEdge(ring: number[], latitude: number, longitude: number): boolean {
+  const n = ring.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = ring[j * 2];
+    const ay = ring[j * 2 + 1];
+    const dx = ring[i * 2] - ax;
+    const dy = ring[i * 2 + 1] - ay;
+    const lenSq = dx * dx + dy * dy;
+    const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((longitude - ax) * dx + (latitude - ay) * dy) / lenSq));
+    const ex = longitude - (ax + t * dx);
+    const ey = latitude - (ay + t * dy);
+    if (ex * ex + ey * ey <= EDGE_EPSILON * EDGE_EPSILON) return true;
+  }
+  return false;
+}
+
+function onPolygonEdge(rings: number[][], latitude: number, longitude: number): boolean {
+  return rings.some((ring) => onRingEdge(ring, latitude, longitude));
+}
+
 function inPolygon(rings: number[][], latitude: number, longitude: number): boolean {
   if (rings.length === 0 || !inRing(rings[0], latitude, longitude)) return false;
   for (let i = 1; i < rings.length; i++) {
@@ -47,9 +71,12 @@ export class PolygonAreaLookup implements AdministrativeAreaLookup {
   lookup(latitude: number, longitude: number): AreaLookupResult {
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return { kind: 'unmatched' };
     if (!inBbox(this.file.bbox, latitude, longitude)) return { kind: 'outside' };
-    const hits = this.file.prefectures.filter(
-      (pref) => inBbox(pref.bbox, latitude, longitude) && pref.polygons.some((polygon) => inPolygon(polygon, latitude, longitude)),
-    );
+    const candidates = this.file.prefectures.filter((pref) => inBbox(pref.bbox, latitude, longitude));
+    // A point on any ring edge is a boundary point: never attribute it to one side.
+    if (candidates.some((pref) => pref.polygons.some((polygon) => onPolygonEdge(polygon, latitude, longitude)))) {
+      return { kind: 'unmatched' };
+    }
+    const hits = candidates.filter((pref) => pref.polygons.some((polygon) => inPolygon(polygon, latitude, longitude)));
     if (hits.length !== 1) return { kind: 'unmatched' };
     return { kind: 'prefecture', code: hits[0].code, name: hits[0].name };
   }

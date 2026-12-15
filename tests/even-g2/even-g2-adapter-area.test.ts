@@ -240,6 +240,18 @@ describe('HybridEvenG2Adapter area container', () => {
         u.containerID === 5 ? impl() : Promise.resolve(true)
       );
 
+    it('after a successful text-area update', async () => {
+      const adapter = makeAdapter();
+      await adapter.connect();
+      sdk.bridge.textContainerUpgrade.mockImplementation(() => Promise.resolve(true));
+      await adapter.render(viewModel({ prefectureName: PREF, isCrossing: false }));
+      await flushBridge();
+      expect(
+        sdk.bridge.textContainerUpgrade.mock.calls.some((c: any[]) => c[0].containerID === 5 && c[0].content === PREF)
+      ).toBe(true);
+      expectNoLeak(adapter);
+    });
+
     it('on reject', async () => {
       const adapter = makeAdapter();
       await adapter.connect();

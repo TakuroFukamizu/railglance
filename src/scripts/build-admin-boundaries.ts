@@ -20,7 +20,7 @@ const EXPECTED_NEIGHBOURS = ['04', '16', '21', '23'];
 const EXPECTED_N02_20M = { otherPref: 63, toNone: 12, fromNone: 2, multi: 0 };
 const TOOL = 'mapshaper 0.8.23';
 const SIMPLIFY_METERS = 20;
-const SOURCE_URL = 'https://nlftp.mlit.go.jp/ksj/gml/data/N03/N03-2026/N03-20260101_XX_GML.zip';
+const SOURCE_URL = 'https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html';
 const OUTPUT_URL = new URL('../data/admin/prefectures.json', import.meta.url);
 const SAMPLE_STATIONS_URL = new URL('../data/sample/stations.json', import.meta.url);
 const GRID_STEP = 0.01;
@@ -328,9 +328,10 @@ async function main(): Promise<void> {
     for (const [x, y] of pts) {
       const before = classify(baseIndex, x, y);
       const after = classify(simpIndex, x, y);
-      if (before === after) continue;
       if (after.includes('+')) multi++;
-      else if (before === 'none') fromNone++;
+      if (before === after) continue;
+      if (after.includes('+')) continue;
+      if (before === 'none') fromNone++;
       else if (after === 'none') toNone++;
       else otherPref++;
     }

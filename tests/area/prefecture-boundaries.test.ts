@@ -69,6 +69,10 @@ describe('bundled prefecture boundaries', () => {
     expect(lookup.lookup(lat, lon)).toMatchObject({ kind: 'prefecture', name });
   });
 
+  it('treats the shared Tokyo/Kanagawa boundary vertex as unmatched', () => {
+    expect(lookup.lookup(35.67199, 139.13134)).toEqual({ kind: 'unmatched' });
+  });
+
   it('has no overlapping prefectures on a 0.05 degree grid', () => {
     const [minLon, minLat, maxLon, maxLat] = file.bbox;
     const overlaps: string[] = [];

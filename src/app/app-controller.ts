@@ -465,8 +465,8 @@ export class AppController {
       if (!changed) return;
       this.scheduleCrossingExpiry();
       this.renderAreaOnly();
-    } catch (error) {
-      captureRuntimeError(error, 'area-observe');
+    } catch {
+      captureRuntimeError(new Error('area observe failed'), 'area-observe');
     }
   }
 
@@ -482,8 +482,8 @@ export class AppController {
       try {
         tracker.expireCrossing();
         this.renderAreaOnly();
-      } catch (error) {
-        captureRuntimeError(error, 'area-expire');
+      } catch {
+        captureRuntimeError(new Error('area expire failed'), 'area-expire');
       }
     }, delay);
   }

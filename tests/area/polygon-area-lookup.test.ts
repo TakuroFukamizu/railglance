@@ -62,12 +62,18 @@ describe('PolygonAreaLookup', () => {
     expect(lookup.hitCodes(9, 9)).toEqual([]);
   });
 
-  it('is deterministic and does not throw on a shared edge', () => {
-    const first = lookup.lookup(2, 4);
-    expect(lookup.lookup(2, 4)).toEqual(first);
-    expect(['unmatched', 'prefecture']).toContain(first.kind);
-    const hits = lookup.hitCodes(2, 4);
-    expect(hits.length).toBeLessThanOrEqual(2);
+  it('returns unmatched on a shared edge, mid-edge and at a vertex', () => {
+    expect(lookup.lookup(2, 4)).toEqual({ kind: 'unmatched' }); // middle of the shared edge lon=4
+    expect(lookup.lookup(4, 4)).toEqual({ kind: 'unmatched' }); // shared vertex
+    expect(lookup.lookup(0, 4)).toEqual({ kind: 'unmatched' }); // shared vertex
+    expect(lookup.lookup(2 + 1e-12, 4)).toEqual({ kind: 'unmatched' }); // within tolerance
+    expect(lookup.lookup(2, 4 - 1e-12)).toEqual({ kind: 'unmatched' });
+  });
+
+  it('returns unmatched on a hole edge and still resolves points just off the edge', () => {
+    expect(lookup.lookup(1, 1.5)).toEqual({ kind: 'unmatched' });
+    expect(lookup.lookup(2, 3.99)).toMatchObject({ kind: 'prefecture', code: '01' });
+    expect(lookup.lookup(2, 4.01)).toMatchObject({ kind: 'prefecture', code: '02' });
   });
 
   it('does not depend on prefecture order', () => {

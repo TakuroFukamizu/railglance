@@ -240,6 +240,10 @@ describe('AppController prefecture area', () => {
     expect(context).toBe('area-observe');
     expect(extra).toBeUndefined();
     expect(JSON.stringify([context, extra])).not.toContain('埼玉県');
+    const passed = captureRuntimeError.mock.calls[0][0];
+    expect(passed).toBeInstanceOf(Error);
+    expect((passed as Error).message).toBe('area observe failed');
+    expect((passed as Error).message).not.toMatch(/埼玉県|35\.0|boom/);
     await h.controller.stop();
   });
 

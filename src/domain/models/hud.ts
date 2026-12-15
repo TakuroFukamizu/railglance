@@ -1,3 +1,5 @@
+import type { HudAreaState } from '../area/types';
+
 // SPEED_UNKNOWN: no speed to report, but the track position estimate is still alive,
 // so the route layout stays up (HUD_UI_UX_REQUIREMENTS 14.5). LOST is 14.6 位置喪失,
 // where the line and station names come down as well.
@@ -27,7 +29,6 @@ export type HudFooterState = {
   statusRight: string;         // e.g. "GPS", "GPS弱", "DR 8s", "補正中", "測位中"
 };
 
-import type { HudAreaState } from '../area/types';
 
 export type HudViewModel = {
   header: HudHeaderState;
