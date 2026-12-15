@@ -305,8 +305,11 @@ async function main(): Promise<void> {
   const noneList: string[] = [];
   for (const s of stations) {
     const before = classify(baseIndex, s.lon, s.lat);
-    const after = lookup.hitCodes(s.lat, s.lon).sort().join('+') || 'none';
-    if (after !== classify(simpIndex, s.lon, s.lat)) fail(`lookup and band index disagree at ${s.label}`);
+    const hitAfter = lookup.hitCodes(s.lat, s.lon).sort().join('+') || 'none';
+    if (hitAfter !== classify(simpIndex, s.lon, s.lat)) fail(`lookup and band index disagree at ${s.label}`);
+    // Compare with the exact decision the app makes (edge handling included).
+    const result = lookup.lookup(s.lat, s.lon);
+    const after = result.kind === 'prefecture' ? result.code : 'none';
     if (before === 'none') {
       baseNone++;
       noneList.push(s.label);

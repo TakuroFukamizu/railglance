@@ -70,8 +70,15 @@ describe('PolygonAreaLookup', () => {
     expect(lookup.lookup(2, 4 - 1e-12)).toEqual({ kind: 'unmatched' });
   });
 
-  it('returns unmatched on a hole edge and still resolves points just off the edge', () => {
-    expect(lookup.lookup(1, 1.5)).toEqual({ kind: 'unmatched' });
+  it('returns the owning prefecture on an edge only that prefecture has', () => {
+    expect(lookup.lookup(0, 2)).toEqual({ kind: 'prefecture', code: '01', name: 'A県' }); // outer edge lat=0, mid-edge
+    expect(lookup.lookup(2, 0)).toEqual({ kind: 'prefecture', code: '01', name: 'A県' }); // outer edge lon=0, mid-edge
+    expect(lookup.lookup(0, 0)).toEqual({ kind: 'prefecture', code: '01', name: 'A県' }); // outer vertex
+    expect(lookup.lookup(2, 8)).toEqual({ kind: 'prefecture', code: '02', name: 'B県' }); // B outer edge lon=8
+    expect(lookup.lookup(1, 1.5)).toEqual({ kind: 'prefecture', code: '01', name: 'A県' }); // A's own hole edge
+  });
+
+  it('resolves points just off a hole edge', () => {
     expect(lookup.lookup(2, 3.99)).toMatchObject({ kind: 'prefecture', code: '01' });
     expect(lookup.lookup(2, 4.01)).toMatchObject({ kind: 'prefecture', code: '02' });
   });
