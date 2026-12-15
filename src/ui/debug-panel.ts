@@ -88,6 +88,7 @@ export class DebugPanel {
     const { rawLocation, speedState, match, journey, timestampMs } = entry;
     const { selectedEstimate, smoothedSpeedKmh, isStopped, isValid, candidates, navState } = speedState;
 
+    const routeState = escapeHtml(match?.lockState ?? journey.lockState ?? 'UNRESOLVED');
     const formatSpeed = (val: number | null | undefined) =>
       val !== null && val !== undefined ? `${val.toFixed(1)} km/h` : '--';
 
@@ -118,7 +119,7 @@ export class DebugPanel {
       <div class="debug-grid">
         <div class="debug-card" style="border-left: 4px solid #00AAFF;">
           <h3>Cloudflare R2 On-Demand H3 Tile Status</h3>
-          <div>同期ステータス: ${renderSyncBadge(datasetSyncStatus?.status)}</div>
+          <div>同期ステータス: ${datasetSyncStatus?.nearbyTilesMissing ? '周辺の配信データなし' : renderSyncBadge(datasetSyncStatus?.status)}</div>
           <div>データセットバージョン: <strong>${escapeHtmlValue(datasetSyncStatus?.version, 'v1.0.0')}</strong></div>
           <div>現在地 H3 Cell: <strong style="color: #FFDD55;">${escapeHtmlValue(datasetSyncStatus?.currentCellId, '未検出')}</strong></div>
           <div>オンデマンド取得済みタイル数: <strong>${datasetSyncStatus?.loadedTileCount ?? 0} 個</strong></div>
@@ -190,12 +191,12 @@ export class DebugPanel {
           <div>次駅まで距離: ${journey.distanceToNextStationMeters !== null ? `${journey.distanceToNextStationMeters} m` : 'なし'}</div>
           <div>路線判定信頼度: <strong>${(journey.confidence * 100).toFixed(0)}% (${journey.confidence.toFixed(2)})</strong></div>
           <div>ステータス: <span class="badge ${escapeHtml(journey.status)}">${escapeHtml(journey.status)}</span></div>
-          <div>駅データ完全性: ${journey.stationDataComplete ? '✓ 完全 (同期済み)' : '⚠ 不完全 (未確認)'}</div>
+          <div>駅データ完全性: ${!journey.line ? '路線未確定' : journey.stationDataComplete ? '✓ 完全 (同期済み)' : '⚠ 不完全 (未確認)'}</div>
         </div>
 
         <div class="debug-card">
           <h3>Route Matching Reliability</h3>
-          <div>Route State: <span class="badge ${escapeHtml(match?.lockState ?? 'UNRESOLVED')}">${escapeHtml(match?.lockState ?? 'UNRESOLVED')}</span></div>
+          <div>Route State: <span class="badge ${routeState}">${routeState}</span></div>
           <div>Current Route: <strong>${escapeHtmlValue(match?.selectedLine.name, 'なし')}</strong></div>
           <div>Current Segment: ${escapeHtmlValue(match?.selectedSegment.id, 'なし')}</div>
           <div>Current Score: ${match?.currentScore ?? match?.candidates.find((c) => c.segment.id === match?.selectedSegment.id)?.totalScore ?? '--'}</div>

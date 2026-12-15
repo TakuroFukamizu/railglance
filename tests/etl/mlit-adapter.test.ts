@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { MlitRailwayAdapter } from '../../src/etl/adapters/mlit-adapter';
+import { H3Tiler } from '../../src/etl/h3-tiler';
 import { TopologyBuilder } from '../../src/etl/topology-builder';
 import { Station, TrackSegment } from '../../src/domain/models/railway';
 
@@ -97,6 +98,30 @@ describe('MlitRailwayAdapter', () => {
       sourceId: 'mlit-n02-23',
       licenseId: 'CC-BY-4.0',
     });
+  });
+
+  it('includes station-to-station geometry in the Osaka departure and reported Kyoto cells (#93)', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('大阪', '001', 135.496, 34.702),
+        stationFeature('新大阪', '002', 135.5, 34.733),
+        stationFeature('京都', '003', 135.758, 34.986),
+        stationFeature('山科', '004', 135.817, 34.992),
+      ],
+      [
+        sectionFeature([[135.496, 34.702], [135.5, 34.733]]),
+        sectionFeature([[135.758, 34.986], [135.81, 34.978], [135.817, 34.992]]),
+      ],
+    );
+    const tiles = new H3Tiler(6).generateTiles(result.lines, [], result.stations, result.segments);
+    for (const [cell, stationNames] of [
+      ['862e61057ffffff', ['大阪', '新大阪']],
+      ['862e6142fffffff', ['京都', '山科']],
+    ] as const) {
+      const tile = tiles.get(cell);
+      expect(tile?.segments).toHaveLength(1);
+      expect(tile?.stations.map(station => station.name)).toEqual(expect.arrayContaining([...stationNames]));
+    }
   });
 
   it('requires an explicit source for a publishable build', async () => {
