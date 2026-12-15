@@ -18,7 +18,7 @@ export type HudSegmentState = {
   previousStationName: string; // e.g. "海老名" or "前駅不明"
   nextStationName: string;     // e.g. "座間" or "次駅推定中"
   progressRatio: number | null;// 0.0 ~ 1.0 (null if uncertain)
-  segmentMaxSpeedText?: string;// e.g. "区間MAX 115"
+  trackGeometryText: string;   // e.g. "R400m  登25‰", "" when there is nothing to show
   distanceToNextText: string;  // e.g. "次まで 4.2km" or "次まで 620m"
 };
 

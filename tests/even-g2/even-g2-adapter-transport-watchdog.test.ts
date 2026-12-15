@@ -59,6 +59,7 @@ function viewModel(speed: string, lineName = '小田急線'): HudViewModel {
       nextStationName: '座間',
       progressRatio: 0.5,
       distanceToNextText: '次まで 1km',
+      trackGeometryText: '',
     },
     footer: { leftInfo: '上り', statusRight: 'GPS' },
     statusMode: 'GPS',
