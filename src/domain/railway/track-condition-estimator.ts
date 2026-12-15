@@ -18,7 +18,11 @@ type DisplayableSection = {
   confidence: number;
 };
 
-type HeldSection = { segmentId: string; sectionId: string; sinceMs: number };
+/**
+ * Keyed by line, not segment: a section id follows one curve or gradient across segment
+ * boundaries (design doc 5), and the values are always re-read from the current segment.
+ */
+type HeldSection = { lineId: string; sectionId: string; sinceMs: number };
 
 /** Phase A shows exact or verified hand-entered values only; estimates stay off the HUD. */
 const DISPLAYABLE_KINDS: ReadonlySet<AlignmentValueKind> = new Set(['authoritative', 'curated']);
@@ -29,7 +33,9 @@ const DISPLAYABLE_KINDS: ReadonlySet<AlignmentValueKind> = new Set(['authoritati
  *
  * Hysteresis: a section starts showing at enterConfidence and stays at keepConfidence.
  * While the position stays in the same section it is shown for at least minimumDisplayMs,
- * but leaving the section, changing segment, losing the route or going 'lost' clears it at once.
+ * and it stays shown up to sectionExitMarginMeters past its ends so GPS jitter does not
+ * make it blink. Leaving it by more than that, moving to a segment without it, losing or
+ * switching the route, being away from a manual lock or going 'lost' clears it at once.
  */
 export class TrackConditionEstimator {
   private heldCurve: HeldSection | null = null;
@@ -43,37 +49,48 @@ export class TrackConditionEstimator {
       !segment ||
       trackPositionMeters === null ||
       navState.mode === 'lost' ||
+      // 補正中: the HUD hides geometry, so a hold kept now would let the first visible frame
+      // afterwards show at keepConfidence instead of enterConfidence.
+      navState.mode === 'reacquiring' ||
       !journey.line ||
-      journey.status !== 'TRACKING'
+      journey.status !== 'TRACKING' ||
+      // Off the manually locked line, the projection onto it is not where the train is.
+      journey.manualLockAway === true ||
+      // A location update may have moved navState on while the render tick was awaiting;
+      // never pair a position with a segment or line it was not measured against.
+      navState.segmentId !== segment.id ||
+      segment.lineId !== journey.line.id
     ) {
       this.reset();
       return EMPTY_TRACK_CONDITION;
     }
 
-    const lineId = journey.line.id;
+    const lineId = segment.lineId;
     const localOffsetMeters = trackPositionMeters - (segment.startOffsetMeters ?? 0);
     const positionConfidence = Math.min(journey.confidence, navState.confidence);
 
-    const curveCandidate = findSectionAt(segment.curveSections, localOffsetMeters);
+    const curveCandidate = this.sectionAt(segment.curveSections, this.heldCurve, lineId, localOffsetMeters);
     const curve = curveCandidate && curveCandidate.minRadiusMeters <= this.curveMaxRadiusMeters(lineId)
       ? curveCandidate
       : null;
-    const shownCurve = this.hold('curve', curve, segment.id, positionConfidence, nowMs);
+    const shownCurve = this.hold('curve', curve, lineId, positionConfidence, nowMs);
 
-    const gradientCandidate = findSectionAt(segment.gradientSections, localOffsetMeters);
+    const gradientCandidate = this.sectionAt(segment.gradientSections, this.heldGradient, lineId, localOffsetMeters);
     const gradient = gradientCandidate &&
       Math.abs(gradientCandidate.gradientPermilleForward) >= this.gradientMinAbsPermille(lineId)
       ? gradientCandidate
       : null;
-    const shownGradient = this.hold('gradient', gradient, segment.id, positionConfidence, nowMs);
+    const shownGradient = this.hold('gradient', gradient, lineId, positionConfidence, nowMs);
 
     const directionKnown = journey.directionConfirmed === true &&
       (isUpDirection(journey.direction) || isDownDirection(journey.direction));
     let gradientPermille: number | null = null;
     if (shownGradient) {
       const forward = shownGradient.gradientPermilleForward;
-      const signed = isDownDirection(journey.direction) ? -forward : forward;
-      gradientPermille = Math.round(directionKnown ? signed : Math.abs(forward));
+      // Round the magnitude first so ±x.5 reads the same in both directions.
+      const magnitude = Math.round(Math.abs(forward));
+      const signed = Math.sign(forward) * (isDownDirection(journey.direction) ? -1 : 1) * magnitude;
+      gradientPermille = directionKnown ? signed : magnitude;
     }
 
     return {
@@ -93,10 +110,32 @@ export class TrackConditionEstimator {
     this.heldGradient = null;
   }
 
+  /**
+   * The section under the position, or - while one is shown - that same section when the
+   * position is within sectionExitMarginMeters of it, so jitter at its ends is ignored.
+   */
+  private sectionAt<T extends DisplayableSection & { startOffsetMeters: number; endOffsetMeters: number }>(
+    sections: readonly T[] | undefined,
+    held: HeldSection | null,
+    lineId: string,
+    offsetMeters: number
+  ): T | null {
+    if (held && held.lineId === lineId) {
+      const margin = this.config.sectionExitMarginMeters;
+      const kept = sections?.find((section) =>
+        section.id === held.sectionId &&
+        offsetMeters >= section.startOffsetMeters - margin &&
+        offsetMeters < section.endOffsetMeters + margin
+      );
+      if (kept) return kept;
+    }
+    return findSectionAt(sections, offsetMeters);
+  }
+
   private hold<T extends DisplayableSection>(
     kind: 'curve' | 'gradient',
     section: T | null,
-    segmentId: string,
+    lineId: string,
     positionConfidence: number,
     nowMs: number
   ): T | null {
@@ -106,12 +145,12 @@ export class TrackConditionEstimator {
 
     if (section && DISPLAYABLE_KINDS.has(section.valueKind)) {
       const confidence = Math.min(positionConfidence, section.confidence);
-      const isHeld = held !== null && held.segmentId === segmentId && held.sectionId === section.id;
+      const isHeld = held !== null && held.lineId === lineId && held.sectionId === section.id;
       if (isHeld && (confidence >= this.config.keepConfidence || nowMs - held.sinceMs < this.config.minimumDisplayMs)) {
         next = held;
         shown = section;
       } else if (!isHeld && confidence >= this.config.enterConfidence) {
-        next = { segmentId, sectionId: section.id, sinceMs: nowMs };
+        next = { lineId, sectionId: section.id, sinceMs: nowMs };
         shown = section;
       }
     }

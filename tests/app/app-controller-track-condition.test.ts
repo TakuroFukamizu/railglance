@@ -118,4 +118,30 @@ describe('AppController track condition', () => {
     expect(text).toContain('25‰');
     expect(text).not.toContain('登');
   });
+
+  it('keeps the track geometry while only the speed is unknown', async () => {
+    // Design doc 7.2: SPEED_UNKNOWN must not hide geometry while the track position lives.
+    const config = { ...DEFAULT_TRACKING_CONFIG, coastingMaxMs: 1_000 };
+    const render = vi.fn<(model: HudViewModel) => Promise<void>>().mockResolvedValue(undefined);
+    const controller = new AppController(
+      { start: vi.fn(), stop: vi.fn() },
+      { match: vi.fn().mockResolvedValue(match), reset: vi.fn() } as any,
+      new JourneyStateEstimator(repository, config),
+      repository,
+      { connect: async () => true, render, clear: vi.fn(), getLastImageResult: () => 'none' },
+      new EstimationLogger(),
+      config
+    );
+
+    await controller.onLocationUpdate(sample(1_000));
+    await controller.onLocationUpdate(sample(2_000));
+    const now = vi.spyOn(Date, 'now').mockReturnValue(2_200);
+    await (controller as any).onRenderTick();
+    now.mockReturnValue(3_500);
+    await (controller as any).onRenderTick();
+
+    const model = render.mock.calls.at(-1)?.[0];
+    expect(model?.statusMode).toBe('SPEED_UNKNOWN');
+    expect(model?.segment.trackGeometryText).toContain('R400m');
+  });
 });

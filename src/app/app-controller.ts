@@ -574,16 +574,18 @@ export class AppController {
       this.toNavigationDirection(this.currentJourney.direction)
     );
 
-    if (!this.currentFullSpeedState.isValid) {
-      this.currentJourney.status = 'GPS_UNAVAILABLE';
-    }
-
+    // Before the GPS_UNAVAILABLE override below: an unknown speed is not a lost track
+    // position, and the geometry stays while that position does (design doc 7.2).
     const trackCondition = this.trackConditionEstimator.update({
       segment: currentSeg,
       navState: this.currentFullSpeedState.navState,
       journey: this.currentJourney,
       nowMs: now,
     });
+
+    if (!this.currentFullSpeedState.isValid) {
+      this.currentJourney.status = 'GPS_UNAVAILABLE';
+    }
 
     this.currentViewModel = this.hudRenderer.createViewModel(
       this.currentFullSpeedState,

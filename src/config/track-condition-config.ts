@@ -12,6 +12,11 @@ export type TrackConditionConfig = {
   enterConfidence: number;
   keepConfidence: number;
   minimumDisplayMs: number;
+  /**
+   * A shown section stays shown this far past either end, so GPS jitter at a section
+   * boundary does not make the HUD blink. A new section never starts inside the margin.
+   */
+  sectionExitMarginMeters: number;
   /** Lines that use the high-speed (Shinkansen) radius threshold. */
   highSpeedLineIds: readonly string[];
   lineOverrides: Readonly<Record<string, { curveMaxRadiusMeters?: number; gradientMinAbsPermille?: number }>>;
@@ -24,6 +29,7 @@ export const DEFAULT_TRACK_CONDITION_CONFIG: TrackConditionConfig = {
   enterConfidence: 0.8,
   keepConfidence: 0.6,
   minimumDisplayMs: 3000,
+  sectionExitMarginMeters: 20,
   // Phase A pilots (Odakyu Odawara, JR Tokaido) are both conventional lines.
   highSpeedLineIds: [],
   lineOverrides: {},

@@ -62,12 +62,16 @@ type Options = {
   journeyConfidence?: number;
   mode?: NavigationMode;
   status?: JourneyState['status'];
+  /** Segment the navigation state is on; defaults to the segment passed to run(). */
+  navSegmentId?: string | null;
+  journeyLineId?: string;
+  manualLockAway?: boolean;
 };
 
 const navState = (options: Options): TrackNavigationState => ({
   lineId: LINE_ID,
   routeId: 'route-line-1-main',
-  segmentId: 'seg-a',
+  segmentId: options.navSegmentId === undefined ? 'seg-a' : options.navSegmentId,
   direction: options.direction ?? 'UP',
   trackPositionMeters: options.trackPositionMeters === undefined ? 1600 : options.trackPositionMeters,
   velocityMps: 20,
@@ -80,7 +84,7 @@ const navState = (options: Options): TrackNavigationState => ({
 });
 
 const journey = (options: Options): JourneyState => ({
-  line: { id: LINE_ID, operatorId: 'op', name: 'テスト線' },
+  line: { id: options.journeyLineId ?? LINE_ID, operatorId: 'op', name: 'テスト線' },
   direction: options.direction ?? 'UP',
   directionConfirmed: options.directionConfirmed ?? true,
   directionName: null,
@@ -91,6 +95,7 @@ const journey = (options: Options): JourneyState => ({
   stationDataComplete: true,
   confidence: options.journeyConfidence ?? 0.95,
   status: options.status ?? 'TRACKING',
+  manualLockAway: options.manualLockAway,
 });
 
 const run = (
@@ -98,7 +103,12 @@ const run = (
   seg: TrackSegment | null,
   nowMs: number,
   options: Options = {}
-) => estimator.update({ segment: seg, navState: navState(options), journey: journey(options), nowMs });
+) => estimator.update({
+  segment: seg,
+  navState: navState({ ...options, navSegmentId: options.navSegmentId === undefined ? seg?.id ?? null : options.navSegmentId }),
+  journey: journey(options),
+  nowMs,
+});
 
 describe('TrackConditionEstimator', () => {
   it('shows radius and uphill gradient when travelling UP', () => {
@@ -210,6 +220,15 @@ describe('TrackConditionEstimator', () => {
     expect(run(estimator, seg, 600, { journeyConfidence: 0.65 }).curveRadiusMeters).toBeNull();
   });
 
+  it('drops its hold while the position is being corrected, which the HUD hides', () => {
+    const estimator = new TrackConditionEstimator();
+
+    run(estimator, segment(), 0);
+    expect(run(estimator, segment(), 500, { mode: 'reacquiring' }).curveRadiusMeters).toBeNull();
+    // The first visible frame after 補正中 needs enterConfidence, not keepConfidence.
+    expect(run(estimator, segment(), 1000, { journeyConfidence: 0.7 }).curveRadiusMeters).toBeNull();
+  });
+
   it('clears immediately when the route is no longer tracking', () => {
     const estimator = new TrackConditionEstimator();
     const seg = segment();
@@ -225,6 +244,87 @@ describe('TrackConditionEstimator', () => {
     const state = run(estimator, SEG_B, 500, { trackPositionMeters: 3100 });
     expect(state.curveRadiusMeters).toBeNull();
     expect(state.gradientPermille).toBeNull();
+  });
+
+  it('needs enterConfidence again for a different section on the next segment', () => {
+    const estimator = new TrackConditionEstimator();
+    const next = { ...SEG_B, curveSections: [curve({ id: 'curve-2', startOffsetMeters: 0, endOffsetMeters: 500, minRadiusMeters: 300 })] };
+
+    run(estimator, segment(), 0);
+    expect(run(estimator, next, 500, { trackPositionMeters: 3100, journeyConfidence: 0.7 }).curveRadiusMeters).toBeNull();
+    expect(run(estimator, next, 1000, { trackPositionMeters: 3100, journeyConfidence: 0.8 }).curveRadiusMeters).toBe(300);
+  });
+
+  it('keeps one curve that crosses a segment boundary, with the next segment\'s values', () => {
+    const estimator = new TrackConditionEstimator();
+    const atEnd = segment({ curveSections: [curve({ startOffsetMeters: 1500, endOffsetMeters: 2000 })] });
+    const next = { ...SEG_B, curveSections: [curve({ startOffsetMeters: 0, endOffsetMeters: 300, minRadiusMeters: 380 })] };
+
+    run(estimator, atEnd, 0, { trackPositionMeters: 2900 });
+    const state = run(estimator, next, 500, { trackPositionMeters: 3100, journeyConfidence: 0.7 });
+    expect(state.curveRadiusMeters).toBe(380);
+    expect(state.curveSectionId).toBe('curve-1');
+  });
+
+  it('keeps a shown section through GPS jitter just past its end', () => {
+    const estimator = new TrackConditionEstimator();
+
+    run(estimator, segment(), 0, { trackPositionMeters: 1790 });
+    // Curve ends at local 800 (track 1800): 5 m past is jitter, 25 m past has left it.
+    expect(run(estimator, segment(), 1000, { trackPositionMeters: 1805 }).curveRadiusMeters).toBe(400);
+    expect(run(estimator, segment(), 2000, { trackPositionMeters: 1795 }).curveRadiusMeters).toBe(400);
+    expect(run(estimator, segment(), 3000, { trackPositionMeters: 1825 }).curveRadiusMeters).toBeNull();
+  });
+
+  it('does not start showing a section from inside the jitter margin', () => {
+    expect(run(new TrackConditionEstimator(), segment(), 0, { trackPositionMeters: 1805 }).curveRadiusMeters).toBeNull();
+  });
+
+  it('rounds a half-permille gradient to the same magnitude in both directions', () => {
+    const half = segment({ gradientSections: [gradient({ gradientPermilleForward: 22.5 })] });
+
+    expect(run(new TrackConditionEstimator(), half, 0, { direction: 'UP' }).gradientPermille).toBe(23);
+    expect(run(new TrackConditionEstimator(), half, 0, { direction: 'DOWN' }).gradientPermille).toBe(-23);
+  });
+
+  it('shows nothing while away from a manually locked line', () => {
+    const state = run(new TrackConditionEstimator(), segment(), 0, { manualLockAway: true });
+
+    expect(state.curveRadiusMeters).toBeNull();
+    expect(state.gradientPermille).toBeNull();
+  });
+
+  it('shows nothing when the navigation state has moved to another segment', () => {
+    // A location update can move navState on while a render tick awaits station data.
+    const state = run(new TrackConditionEstimator(), segment(), 0, { navSegmentId: 'seg-b' });
+
+    expect(state.curveRadiusMeters).toBeNull();
+    expect(state.gradientPermille).toBeNull();
+  });
+
+  it('shows nothing when the segment belongs to another line than the journey', () => {
+    const state = run(new TrackConditionEstimator(), segment(), 0, { journeyLineId: 'line-2' });
+
+    expect(state.curveRadiusMeters).toBeNull();
+    expect(state.gradientPermille).toBeNull();
+  });
+
+  it('applies the thresholds inclusively at their exact values', () => {
+    const at = segment({
+      curveSections: [curve({ minRadiusMeters: 600 })],
+      gradientSections: [gradient({ gradientPermilleForward: 20 })],
+    });
+    const past = segment({
+      curveSections: [curve({ minRadiusMeters: 601 })],
+      gradientSections: [gradient({ gradientPermilleForward: 19.9 })],
+    });
+
+    const shown = run(new TrackConditionEstimator(), at, 0);
+    expect(shown.curveRadiusMeters).toBe(600);
+    expect(shown.gradientPermille).toBe(20);
+    const hidden = run(new TrackConditionEstimator(), past, 0);
+    expect(hidden.curveRadiusMeters).toBeNull();
+    expect(hidden.gradientPermille).toBeNull();
   });
 
   it('treats endOffsetMeters as exclusive', () => {
