@@ -110,6 +110,7 @@ export class JourneyStateEstimator {
   private lastSample: LocationSample | null = null;
   private lastConfirmedDirection: TravelDirection = 'UNKNOWN';
   private headingDirection: TravelDirection = 'UNKNOWN';
+  private headingRouteKey: string | null = null;
   private cachedLine: RailwayLine | null = null;
   private lastMatchTimestampMs: number | null = null;
 
@@ -213,9 +214,22 @@ export class JourneyStateEstimator {
       };
     }
 
+    if (displayableMatch) {
+      // A direction confirmed on one route says nothing about another: an automatic switch
+      // (which never calls invalidateRoute) may land on a route whose from -> to runs the other way.
+      const routeKey = displayableMatch.selectedSegment.routeId ?? displayableMatch.selectedLine.id;
+      if (routeKey !== this.headingRouteKey) {
+        this.headingDirection = 'UNKNOWN';
+        this.headingRouteKey = routeKey;
+      }
+    }
+
     let direction: TravelDirection = 'UNKNOWN';
     if (displayableMatch && sample) {
-      const heading = sample.headingDegrees ?? (this.lastSample
+      // Render ticks pass the last fix in again. Without a reported heading, the bearing from
+      // that point to itself is 0° (north), which would flip the direction on a southbound train.
+      const isRepeatedSample = sample === this.lastSample;
+      const heading = sample.headingDegrees ?? (this.lastSample && !isRepeatedSample
         ? calculateBearing(
             this.lastSample.latitude,
             this.lastSample.longitude,
@@ -490,6 +504,7 @@ export class JourneyStateEstimator {
     this.lastSample = null;
     this.lastConfirmedDirection = 'UNKNOWN';
     this.headingDirection = 'UNKNOWN';
+    this.headingRouteKey = null;
     this.cachedLine = null;
     this.lastMatchTimestampMs = null;
   }
@@ -497,6 +512,7 @@ export class JourneyStateEstimator {
   public invalidateRoute(): void {
     this.lastConfirmedDirection = 'UNKNOWN';
     this.headingDirection = 'UNKNOWN';
+    this.headingRouteKey = null;
     this.cachedLine = null;
     this.lastMatchTimestampMs = null;
   }

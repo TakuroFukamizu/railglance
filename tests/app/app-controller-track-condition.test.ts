@@ -76,4 +76,46 @@ describe('AppController track condition', () => {
     expect(model?.segment.trackGeometryText).toContain('R400m');
     expect(entries.at(-1)?.trackCondition?.curveSectionId).toBe('curve-ab');
   });
+
+  it('does not show 登 on a render tick after the train has turned back DOWN', async () => {
+    // +25‰ from -> to (northwards). The train first climbs north far enough to confirm
+    // UP, then creeps back south too slowly to re-confirm. The render tick reuses the
+    // last fix, whose missing heading must not be read as a 0° (northbound, UP) bearing.
+    const gradientSegment: TrackSegment = {
+      ...segment,
+      curveSections: undefined,
+      gradientSections: [
+        { id: 'grade-ab', startOffsetMeters: 0, endOffsetMeters: 1112, gradientPermilleForward: 25, valueKind: 'curated', confidence: 0.95 },
+      ],
+    };
+    const gradientRepository: RailwayDataRepository = {
+      ...repository,
+      findSegmentsNear: async () => [gradientSegment],
+      getSegmentsByRoute: async () => [gradientSegment],
+    };
+    const gradientMatch: RouteMatch = { ...match, selectedSegment: gradientSegment };
+    const render = vi.fn<(model: HudViewModel) => Promise<void>>().mockResolvedValue(undefined);
+    const controller = new AppController(
+      { start: vi.fn(), stop: vi.fn() },
+      { match: vi.fn().mockResolvedValue(gradientMatch), reset: vi.fn() } as any,
+      new JourneyStateEstimator(gradientRepository, DEFAULT_TRACKING_CONFIG),
+      gradientRepository,
+      { connect: async () => true, render, clear: vi.fn(), getLastImageResult: () => 'none' },
+      new EstimationLogger(),
+      DEFAULT_TRACKING_CONFIG
+    );
+    const fix = (timestampMs: number, latitude: number): LocationSample => ({
+      latitude, longitude: 139, accuracyMeters: 5, speedMps: 2, headingDegrees: null, timestampMs,
+    });
+
+    await controller.onLocationUpdate(fix(1_000, 35.004));
+    await controller.onLocationUpdate(fix(2_000, 35.0045)); // 55 m north: confirms UP
+    await controller.onLocationUpdate(fix(3_000, 35.0044)); // 11 m south: DOWN, too short to confirm
+    vi.spyOn(Date, 'now').mockReturnValue(3_100);
+    await (controller as any).onRenderTick();
+
+    const text = render.mock.calls.at(-1)?.[0].segment.trackGeometryText;
+    expect(text).toContain('25‰');
+    expect(text).not.toContain('登');
+  });
 });

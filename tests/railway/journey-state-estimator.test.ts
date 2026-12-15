@@ -1016,6 +1016,21 @@ describe('JourneyStateEstimator - direction confirmation', () => {
     expect(state.directionConfirmed).toBe(false);
   });
 
+  it('drops a confirmed direction when the matcher switches to another route by itself', async () => {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    await estimator.update(sampleWithHeading(30), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+
+    // An automatic switch (no invalidateRoute) to a route whose from -> to may run the
+    // other way: UP confirmed on the old route says nothing about the new one.
+    const otherLine: RailwayLine = { ...LINE, id: 'line-2' };
+    const otherSegment: TrackSegment = { ...SEG_1, id: 'seg-other', lineId: 'line-2', routeId: 'route-other' };
+    const switched: RouteMatch = { ...MATCH, selectedLine: otherLine, selectedSegment: otherSegment };
+    const state = await estimator.update(null, switched, DUMMY_SPEED_STATE, navState('UP'), otherSegment);
+
+    expect(state.direction).toBe('UP');
+    expect(state.directionConfirmed).toBe(false);
+  });
+
   it('clears confirmation on invalidateRoute', async () => {
     const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
     await estimator.update(sampleWithHeading(30), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
