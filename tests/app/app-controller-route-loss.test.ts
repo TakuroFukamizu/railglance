@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppController } from '../../src/app/app-controller';
 import { DEFAULT_TRACKING_CONFIG } from '../../src/config/tracking-config';
 import { JourneyStateEstimator } from '../../src/domain/railway/journey-state-estimator';
+import { MapMatcher } from '../../src/domain/railway/map-matcher';
 import { RailwayDataRepository } from '../../src/domain/railway/repository';
 import { RailwayLine, RouteMatch, Station, TrackSegment } from '../../src/domain/models/railway';
 import { LocationSample } from '../../src/domain/models/location';
@@ -106,6 +107,28 @@ describe('AppController route loss', () => {
 
     await controller.onLocationUpdate(sample(11_000));
     expect((controller as any).currentJourney.line?.id).toBe('line');
+  });
+
+  it('renders manual reacquisition even when the GPS fix has no route candidate', async () => {
+    const emptyRepository = { ...repository, findSegmentsNear: async () => [] };
+    const render = vi.fn().mockResolvedValue(undefined);
+    const controller = new AppController(
+      { start: vi.fn(), stop: vi.fn() },
+      new MapMatcher(emptyRepository, DEFAULT_TRACKING_CONFIG),
+      new JourneyStateEstimator(emptyRepository, DEFAULT_TRACKING_CONFIG),
+      emptyRepository,
+      { connect: async () => true, render, clear: vi.fn(), getLastImageResult: () => 'none' },
+      new EstimationLogger(),
+      DEFAULT_TRACKING_CONFIG
+    );
+    await controller.onLocationUpdate(sample(Date.now()));
+    await controller.startManualReacquire();
+    await (controller as any).onRenderTick();
+
+    expect(controller.getCurrentRouteMatch()).toBeNull();
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({
+      footer: expect.objectContaining({ statusRight: '再検出中' }),
+    }));
   });
 
   it('propagates an observed DOWN direction into dead reckoning', async () => {

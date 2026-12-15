@@ -32,7 +32,7 @@ describe('ETL Pipeline & Kanto Railway Dataset Build', () => {
     expect(manifest.totalSegments).toBeGreaterThan(0);
 
     const report = JSON.parse(fs.readFileSync(reportPath, 'utf-8'));
-    expect(report.targetPrefectures.length).toBe(7); // 1都6県
+    expect(report.targetPrefectures).toEqual(expect.arrayContaining(['東京都', '静岡県', '大阪府', '京都府']));
     expect(report.licenses.length).toBeGreaterThan(0);
 
     const tileNames = fs.readdirSync(path.join(outDir, 'h3', '6'));

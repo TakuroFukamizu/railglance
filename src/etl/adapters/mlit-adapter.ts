@@ -17,7 +17,12 @@ export type MlitRailwayAdapterOptions = {
   strict?: boolean;
 };
 
-const KANTO_BUFFER = { minLat: 34.5, maxLat: 37.75, minLon: 138.0, maxLon: 141.5 };
+// Keep nearby competing lines in the dataset so the matcher can distinguish
+// parallel tracks along the Osaka–Maibara–Nagoya approach to the Kanto area.
+const COVERAGE_BOUNDS = [
+  { minLat: 34.5, maxLat: 37.75, minLon: 138.0, maxLon: 141.5 },
+  { minLat: 34.5, maxLat: 35.6, minLon: 135.4, maxLon: 138.0 },
+];
 /**
  * N02 splits a line into sections at track junctions as well as at stations, and those
  * junctions are not named places. A section that runs junction-to-junction has no station
@@ -74,7 +79,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
     const sourceDirectory = this.options.sourceDirectory ?? process.env.MLIT_N02_DIR;
     if (!sourceDirectory) {
       if (this.options.strict) {
-        throw new Error('MLIT_N02_DIR is required for a publishable Kanto dataset build');
+        throw new Error('MLIT_N02_DIR is required for a publishable railway dataset build');
       }
       console.log('[MlitRailwayAdapter] MLIT_N02_DIR is not set. Building dataset from bundled JSON data sources.');
       return { lines: [], stations: [], segments: [] };
@@ -100,7 +105,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
     const stationGeometryById = new Map<string, Array<[number, number]>>();
     for (const feature of stationFeatures) {
       const coordinates = this.lineCoordinates(feature);
-      if (!coordinates || !coordinates.some(([lat, lon]) => this.inKanto(lat, lon))) continue;
+      if (!coordinates || !coordinates.some(([lat, lon]) => this.inCoverageArea(lat, lon))) continue;
       const key = this.lineKey(feature);
       if (!key) continue;
       const line = this.lineFromFeature(key, feature, provenance);
@@ -128,7 +133,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
     for (const feature of sections) {
       const coordinates = this.lineCoordinates(feature);
       if (!coordinates || coordinates.length < 2) continue;
-      if (!coordinates.some(([lat, lon]) => this.inKanto(lat, lon))) continue;
+      if (!coordinates.some(([lat, lon]) => this.inCoverageArea(lat, lon))) continue;
       const key = this.lineKey(feature);
       if (!key) continue;
       lineByKey.set(key, lineByKey.get(key) ?? this.lineFromFeature(key, feature, provenance));
@@ -666,9 +671,10 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
     return a.localeCompare(b) < 0 ? `${a}:${b}` : `${b}:${a}`;
   }
 
-  private inKanto(lat: number, lon: number): boolean {
-    return lat >= KANTO_BUFFER.minLat && lat <= KANTO_BUFFER.maxLat &&
-      lon >= KANTO_BUFFER.minLon && lon <= KANTO_BUFFER.maxLon;
+  private inCoverageArea(lat: number, lon: number): boolean {
+    return COVERAGE_BOUNDS.some(({ minLat, maxLat, minLon, maxLon }) =>
+      lat >= minLat && lat <= maxLat && lon >= minLon && lon <= maxLon
+    );
   }
 
   private hash(value: string): string {

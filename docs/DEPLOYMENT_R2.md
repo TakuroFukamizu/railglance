@@ -64,7 +64,7 @@ pnpm deploy:r2
 ```
 
 このコマンドにより以下が自動実行されます：
-1. 品質ゲートを通過した関東圏データセットの ETL ビルド (`pnpm build:data`)
+1. 品質ゲートを通過した関東圏・東海道線沿線（大阪〜関東）のデータセットの ETL ビルド (`pnpm build:data`)
 2. デプロイ前の配備ゲート検証（下記 2.3）
 3. `dist/railway-dataset/v${DATASET_VERSION}/*` の H3 タイル・マニフェストを R2 へ長期キャッシュ付き送信 (`Cache-Control: public, max-age=31536000, immutable`)
 4. 最後に `/datasets/latest.json` をアトミック切り替え送信 (`Cache-Control: public, max-age=300, must-revalidate`)

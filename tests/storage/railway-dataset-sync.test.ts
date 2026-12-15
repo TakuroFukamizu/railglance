@@ -167,6 +167,33 @@ describe('railway dataset remote sync', () => {
     expect(await db.getLine('odakyu-odawara')).toBeDefined();
   });
 
+  it('distinguishes an unpublished neighbourhood from downloaded tiles and recovers on a new release', async () => {
+    const lat = 34.97246;
+    const lon = 135.82563;
+    const cellId = '862e6142fffffff';
+    let version = '1.6.0';
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('latest.json')) return jsonResponse(latest(version));
+      if (url.endsWith('manifest.json')) return jsonResponse(manifest(version));
+      if (version === '1.7.0' && url.endsWith(`${cellId}.json`)) {
+        return jsonResponse({ cellId, resolution: 6, lines: [], stations: [], segments: [], routes: [] });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await db.connectRemoteManifest(baseUrl);
+    await db.ensureCoverageAround(lat, lon);
+    expect(db.getSyncStatus()).toMatchObject({ currentCellId: cellId, nearbyTilesMissing: true, loadedTileCount: 0 });
+    fetchMock.mockClear();
+    await db.ensureCoverageAround(lat, lon);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    version = '1.7.0';
+    await db.connectRemoteManifest(baseUrl);
+    await db.ensureCoverageAround(lat, lon);
+    expect(db.getSyncStatus()).toMatchObject({ nearbyTilesMissing: false, loadedTileCount: 1 });
+  });
+
   it('computes the H3 cellId even when no remote is configured', async () => {
     const latitude = 35.6812;
     const longitude = 139.7671;
