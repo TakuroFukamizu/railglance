@@ -78,6 +78,11 @@ describe('PolygonAreaLookup', () => {
     expect(lookup.lookup(1, 1.5)).toEqual({ kind: 'prefecture', code: '01', name: 'A県' }); // A's own hole edge
   });
 
+  it('returns unmatched on one prefecture\'s edge that lies inside another prefecture', () => {
+    // lat 7, lon 4 is on D's edge lon=4 and strictly inside C.
+    expect(lookup.lookup(7, 4)).toEqual({ kind: 'unmatched' });
+  });
+
   it('resolves points just off a hole edge', () => {
     expect(lookup.lookup(2, 3.99)).toMatchObject({ kind: 'prefecture', code: '01' });
     expect(lookup.lookup(2, 4.01)).toMatchObject({ kind: 'prefecture', code: '02' });

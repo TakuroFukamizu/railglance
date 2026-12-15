@@ -222,6 +222,27 @@ describe('AppController prefecture area', () => {
     await h.controller.stop();
   });
 
+  it('reports an expiry-timer failure with a fixed message and no name or coordinates', async () => {
+    const h = createHarness();
+    await h.controller.start();
+    for (let i = 0; i < 3; i++) h.push(sample(1));
+    for (let i = 0; i < 3; i++) h.push(sample(2));
+    const tracker = (h.controller as any).prefectureTracker;
+    vi.spyOn(tracker, 'expireCrossing').mockImplementation(() => {
+      throw new Error('boom 東京都 35.0');
+    });
+    captureRuntimeError.mockClear();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(captureRuntimeError).toHaveBeenCalledTimes(1);
+    const [passed, context, extra] = captureRuntimeError.mock.calls[0];
+    expect(context).toBe('area-expire');
+    expect(extra).toBeUndefined();
+    expect(passed).toBeInstanceOf(Error);
+    expect((passed as Error).message).toBe('area expire failed');
+    expect((passed as Error).message).not.toMatch(/東京都|埼玉県|35\.0|boom/);
+    await h.controller.stop();
+  });
+
   it('keeps route tracking alive when lookup throws, and reports without sample or name', async () => {
     const h = createHarness({
       areaLookup: {

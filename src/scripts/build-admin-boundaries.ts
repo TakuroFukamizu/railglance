@@ -26,6 +26,8 @@ const SAMPLE_STATIONS_URL = new URL('../data/sample/stations.json', import.meta.
 const GRID_STEP = 0.01;
 const RAIL_STEP = 0.0002;
 const BAND = 0.002;
+/** Same edge tolerance (degrees) as PolygonAreaLookup. */
+const EDGE_EPSILON = 1e-9;
 
 type Ring = number[][];
 type GeoFeature = {
@@ -117,7 +119,12 @@ async function runMapshaper(
   return JSON.parse(body.toString()) as GeoCollection;
 }
 
-/** y-band indexed even-odd classifier: fast enough for hundreds of thousands of points on unsimplified data. */
+/**
+ * y-band indexed classifier: fast enough for hundreds of thousands of points on unsimplified data.
+ * It reproduces the hit-set rule of PolygonAreaLookup.lookup exactly, so the baseline (before simplification)
+ * and the simplified data are judged by the same rule: a prefecture is hit when the point is on one of its ring
+ * edges (endpoints included, tolerance EDGE_EPSILON) or inside it by the even-odd rule (holes excluded).
+ */
 function buildBandIndex(file: AdminBoundaryFile): BandIndex {
   return file.prefectures.map((pref) => {
     const bands = new Map<number, number[][]>();
@@ -129,9 +136,9 @@ function buildBandIndex(file: AdminBoundaryFile): BandIndex {
           const yi = r[i * 2 + 1];
           const xj = r[j * 2];
           const yj = r[j * 2 + 1];
-          if (yi === yj) continue;
-          const lo = Math.floor((Math.min(yi, yj) - COVERED_BBOX[1]) / BAND);
-          const hi = Math.floor((Math.max(yi, yj) - COVERED_BBOX[1]) / BAND);
+          // Horizontal edges are kept: they cannot toggle even-odd but a point can lie on them.
+          const lo = Math.floor((Math.min(yi, yj) - EDGE_EPSILON - COVERED_BBOX[1]) / BAND);
+          const hi = Math.floor((Math.max(yi, yj) + EDGE_EPSILON - COVERED_BBOX[1]) / BAND);
           for (let b = lo; b <= hi; b++) {
             let list = bands.get(b);
             if (!list) bands.set(b, (list = []));
@@ -144,6 +151,7 @@ function buildBandIndex(file: AdminBoundaryFile): BandIndex {
   });
 }
 
+/** Joined codes of every prefecture hit under the lookup rule ('none' when empty). Two or more codes means unmatched. */
 function classify(index: BandIndex, x: number, y: number): string {
   const b = Math.floor((y - COVERED_BBOX[1]) / BAND);
   const hits: string[] = [];
@@ -151,12 +159,26 @@ function classify(index: BandIndex, x: number, y: number): string {
     const edges = pref.bands.get(b);
     if (!edges) continue;
     let inside = false;
+    let onEdge = false;
     for (const [xi, yi, xj, yj] of edges) {
       if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+      const dx = xj - xi;
+      const dy = yj - yi;
+      const lenSq = dx * dx + dy * dy;
+      const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((x - xi) * dx + (y - yi) * dy) / lenSq));
+      const ex = x - (xi + t * dx);
+      const ey = y - (yi + t * dy);
+      if (ex * ex + ey * ey <= EDGE_EPSILON * EDGE_EPSILON) onEdge = true;
     }
-    if (inside) hits.push(pref.code);
+    // Holes are separate rings in the same even-odd pass, so `inside` already excludes them.
+    if (inside || onEdge) hits.push(pref.code);
   }
   return hits.sort().join('+') || 'none';
+}
+
+/** The code the app would show for a classify() result: only a single hit resolves. */
+function resolved(hits: string): string {
+  return hits.includes('+') ? 'none' : hits;
 }
 
 function inCovered(x: number, y: number): boolean {
@@ -304,12 +326,12 @@ async function main(): Promise<void> {
   let baseNone = 0;
   const noneList: string[] = [];
   for (const s of stations) {
-    const before = classify(baseIndex, s.lon, s.lat);
-    const hitAfter = lookup.hitCodes(s.lat, s.lon).sort().join('+') || 'none';
-    if (hitAfter !== classify(simpIndex, s.lon, s.lat)) fail(`lookup and band index disagree at ${s.label}`);
-    // Compare with the exact decision the app makes (edge handling included).
+    // Before and after use the same rule (edge hits and interior hits; only a single hit resolves).
+    const before = resolved(classify(baseIndex, s.lon, s.lat));
     const result = lookup.lookup(s.lat, s.lon);
     const after = result.kind === 'prefecture' ? result.code : 'none';
+    // The band index must agree with the app's lookup on the simplified data.
+    if (resolved(classify(simpIndex, s.lon, s.lat)) !== after) fail(`lookup and band index disagree at ${s.label}`);
     if (before === 'none') {
       baseNone++;
       noneList.push(s.label);

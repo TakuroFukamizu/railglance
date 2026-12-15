@@ -73,18 +73,18 @@ export class PolygonAreaLookup implements AdministrativeAreaLookup {
   lookup(latitude: number, longitude: number): AreaLookupResult {
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return { kind: 'unmatched' };
     if (!inBbox(this.file.bbox, latitude, longitude)) return { kind: 'outside' };
-    const candidates = this.file.prefectures.filter((pref) => inBbox(pref.bbox, latitude, longitude));
-    // A point on a ring edge shared by two or more prefectures is a border point: never attribute it to one side.
-    // An edge owned by a single prefecture (clipped outer frame, coastline) belongs to that prefecture.
+    // Hit set = prefectures whose ring edge (endpoints included) passes through the point,
+    // plus prefectures whose interior (even-odd, holes excluded) contains it.
+    // Exactly one hit resolves; a shared border (two edges) or an edge inside another prefecture is unmatched.
+    // A single prefecture's own edge (clipped outer frame, coastline) still resolves to it.
     // The bbox pre-filter is padded by the edge tolerance so a neighbour whose bbox starts exactly on the edge counts.
-    const edgeOwners = this.file.prefectures.filter(
+    const hits = this.file.prefectures.filter(
       (pref) =>
         inBbox(pref.bbox, latitude, longitude, EDGE_EPSILON) &&
-        pref.polygons.some((polygon) => onPolygonEdge(polygon, latitude, longitude)),
+        pref.polygons.some(
+          (polygon) => onPolygonEdge(polygon, latitude, longitude) || inPolygon(polygon, latitude, longitude),
+        ),
     );
-    if (edgeOwners.length >= 2) return { kind: 'unmatched' };
-    if (edgeOwners.length === 1) return { kind: 'prefecture', code: edgeOwners[0].code, name: edgeOwners[0].name };
-    const hits = candidates.filter((pref) => pref.polygons.some((polygon) => inPolygon(polygon, latitude, longitude)));
     if (hits.length !== 1) return { kind: 'unmatched' };
     return { kind: 'prefecture', code: hits[0].code, name: hits[0].name };
   }

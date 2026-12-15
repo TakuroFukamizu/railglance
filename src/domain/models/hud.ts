@@ -29,7 +29,6 @@ export type HudFooterState = {
   statusRight: string;         // e.g. "GPS", "GPS弱", "DR 8s", "補正中", "測位中"
 };
 
-
 export type HudViewModel = {
   header: HudHeaderState;
   speed: HudSpeedState;
