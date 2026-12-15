@@ -5,6 +5,7 @@ import { haversineDistance } from '../../domain/geo/distance';
 import { H3Tiler, H3TileData } from '../../etl/h3-tiler';
 import {
   parseH3TileData,
+  withValidAlignmentSections,
   parseLatestDatasetPointer,
   parseRailwayDatasetManifest,
   RAILWAY_DATASET_SCHEMA_VERSION,
@@ -394,7 +395,8 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
   ): Promise<TrackSegment[]> {
     const bundledSegments = await this.trackSegments.toArray();
     const remoteSegments = this.activeVersion
-      ? await this.remoteTrackSegments.where('datasetVersion').equals(this.activeVersion).toArray()
+      ? (await this.remoteTrackSegments.where('datasetVersion').equals(this.activeVersion).toArray())
+          .map(withValidAlignmentSections)
       : [];
     const allSegments = this.mergeById(bundledSegments, remoteSegments);
     return allSegments.filter((seg) => {
@@ -473,7 +475,7 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
           .filter((segment) => segment.routeId === routeId)
           .toArray()
       : [];
-    const segs = this.mergeById(bundled, remote);
+    const segs = this.mergeById(bundled, remote.map(withValidAlignmentSections));
     return segs.sort((a, b) => (a.startOffsetMeters ?? 0) - (b.startOffsetMeters ?? 0));
   }
 

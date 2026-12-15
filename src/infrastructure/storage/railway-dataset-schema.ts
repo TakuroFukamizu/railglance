@@ -64,6 +64,19 @@ function dropInvalidAlignmentSections(segment: Record<string, unknown>): void {
   }
 }
 
+/**
+ * Re-checks the section arrays of a segment read back from storage. Tiles cached by an app
+ * from before section validation (the schema stayed 1.1.0, so it accepted them) hold
+ * whatever arrived; returns a copy without the invalid arrays, or the segment itself.
+ */
+export function withValidAlignmentSections<T extends object>(segment: T): T {
+  const record = segment as Record<string, unknown>;
+  if (record.curveSections === undefined && record.gradientSections === undefined) return segment;
+  const copy = { ...record };
+  dropInvalidAlignmentSections(copy);
+  return copy as T;
+}
+
 function requireString(record: Record<string, unknown>, key: string): string {
   const value = record[key];
   if (typeof value !== 'string' || value.length === 0) {
