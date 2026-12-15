@@ -2,6 +2,7 @@ export type BridgeOperationKind =
   | 'text-header'
   | 'text-segment'
   | 'text-footer'
+  | 'text-area'
   | 'speed-image'
   | 'page-create'
   | 'page-recover'

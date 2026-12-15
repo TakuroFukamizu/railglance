@@ -1,4 +1,5 @@
 import type { HudStatusMode, HudViewModel } from '../domain/models/hud';
+import { formatAreaText } from '../domain/area/format-area-text';
 import type { DatasetSyncStatus } from '../infrastructure/storage/dexie-railway-database';
 
 export type StatusTone = 'ok' | 'warn' | 'alert';
@@ -9,6 +10,8 @@ export type HomeStatusView = {
   speedText: string;
   statusText: string;
   tone: StatusTone;
+  /** Prefecture row text. Empty means the row is hidden. */
+  areaText: string;
 };
 
 const TONE_BY_MODE: Record<HudStatusMode, StatusTone> = {
@@ -43,6 +46,7 @@ export function buildHomeStatusView(model: HudViewModel | null, sync?: DatasetSy
       speedText: '-- km/h',
       statusText: `測位中${syncSuffix(sync)}`,
       tone: 'alert',
+      areaText: '',
     };
   }
   const prefix = model.speed.isEstimated ? '~' : '';
@@ -52,5 +56,16 @@ export function buildHomeStatusView(model: HudViewModel | null, sync?: DatasetSy
     speedText: `${prefix}${model.speed.displaySpeedKmhText} ${model.speed.unitText}`,
     statusText: `${model.footer.statusRight}${syncSuffix(sync)}`,
     tone: TONE_BY_MODE[model.statusMode],
+    areaText: formatAreaText(model.area),
   };
+}
+
+/** Shows or hides the prefecture row (3rd row of the card) and updates its label. */
+export function applyHomeAreaRow(
+  view: HomeStatusView,
+  row: { hidden: boolean },
+  label: { textContent: string | null }
+): void {
+  row.hidden = view.areaText === '';
+  label.textContent = view.areaText;
 }

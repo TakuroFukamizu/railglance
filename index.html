@@ -32,6 +32,7 @@
               <span id="status-speed" class="status-speed">-- km/h</span>
               <span id="status-right" class="status-right status-alert">測位中</span>
             </div>
+            <div id="status-area-row" class="status-row status-row-area" hidden><span id="status-area" class="status-area"></span></div>
           </section>
 
           <div class="route-control-actions">
@@ -57,6 +58,8 @@
             <a href="#/diagnostics">テスター向け診断記録 ›</a>
             <a href="#/debug">推定状態の詳細 ›</a>
           </nav>
+
+          <p class="data-attribution">出典: 国土数値情報（鉄道データ N02-23、行政区域データ N03 2026年1月1日時点）（国土交通省）を加工して作成。原典: https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2023.html 、https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html 。CC BY 4.0（https://creativecommons.org/licenses/by/4.0/）</p>
         </section>
 
         <!-- 乗車履歴 -->
@@ -138,6 +141,7 @@
                 <div class="hud-footer">
                   <span id="hud-dist-next" class="footer-left brightness-tertiary"></span>
                   <span id="hud-footer-right" class="footer-right brightness-tertiary"></span>
+                  <span id="hud-area" class="footer-area brightness-tertiary"></span>
                 </div>
               </div>
             </div>
@@ -152,6 +156,7 @@
               <button id="btn-stop" class="btn" type="button">停止</button>
               <button id="btn-replay-odakyu" class="btn btn-secondary" type="button">小田急線デモ</button>
               <button id="btn-replay-shinkansen" class="btn btn-secondary" type="button">新幹線デモ</button>
+              <button id="btn-replay-area" class="btn btn-secondary" type="button">県境デモ</button>
             </div>
           </section>
 

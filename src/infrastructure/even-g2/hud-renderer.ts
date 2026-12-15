@@ -1,12 +1,14 @@
 import { FullSpeedState } from '../../domain/models/location';
 import { JourneyState } from '../../domain/models/railway';
 import { HudViewModel, HudStatusMode } from '../../domain/models/hud';
+import type { HudAreaState } from '../../domain/area/types';
 
 export class HudRenderer {
   public createViewModel(
     speedState: FullSpeedState,
     journeyState: JourneyState,
-    currentTimeMs: number
+    currentTimeMs: number,
+    area?: HudAreaState
   ): HudViewModel {
     const { selectedEstimate, smoothedSpeedKmh, navState } = speedState;
     const { line, directionName, previousStation, nextStation, distanceToNextStationMeters, progressRatio: journeyProgressRatio, confidence, status } = journeyState;
@@ -153,6 +155,7 @@ export class HudRenderer {
       statusMode,
       rawFormattedText,
       timestampMs: currentTimeMs,
+      area,
     };
   }
 

@@ -10,6 +10,7 @@ import {
   OsEventTypeList,
 } from '@evenrealities/even_hub_sdk';
 import { HudViewModel } from '../../domain/models/hud';
+import { formatAreaText } from '../../domain/area/format-area-text';
 import {
   DEFAULT_BRIDGE_READY_TIMEOUT_MS,
   resolveBridgeReadyTimeoutMs,
@@ -66,7 +67,7 @@ export interface HybridEvenG2AdapterOptions {
 
 export interface EvenG2Adapter {
   connect(): Promise<boolean>;
-  render(model: HudViewModel): Promise<void>;
+  render(model: HudViewModel, options?: { logOutput?: boolean }): Promise<void>;
   clear(): Promise<void>;
   getLastImageResult(): string;
   /** True while the native page is connected and accepting HUD updates. */
@@ -128,6 +129,7 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
   private lastHeaderContent = '';
   private lastSegmentContent = '';
   private lastFooterContent = '';
+  private lastAreaContent = '';
 
   private lastRenderedSpeedKmh: number | null = null;
   private lastRenderedIsEstimated = false;
@@ -341,7 +343,7 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
         const outcome = await this.runNativeOperation('page-create', epoch, () =>
           this.bridge.createStartUpPageContainer(
             new CreateStartUpPageContainer({
-              containerTotalNum: 4,
+              containerTotalNum: 5,
               ...definition,
             })
           )
@@ -413,7 +415,7 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
    * Non-blocking for the caller: web preview updates immediately, Glass flush is
    * scheduled as a coalesced latest-wins bridge operation.
    */
-  public async render(model: HudViewModel): Promise<void> {
+  public async render(model: HudViewModel, options?: { logOutput?: boolean }): Promise<void> {
     this.lastModel = model;
     this.renderGeneration += 1;
     this.hudDirty = true;
@@ -428,7 +430,9 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
     // Web / console preview must never wait on BLE — including when the glass
     // transport is stalled. GPS / speed / route matching keep moving.
     const formattedText = model.rawFormattedText;
-    console.log('[EvenG2 HUD Output]:\n' + formattedText);
+    if (options?.logOutput !== false) {
+      console.log('[EvenG2 HUD Output]:\n' + formattedText);
+    }
     if (this.onRenderCallback) {
       this.onRenderCallback(formattedText, model);
     }
@@ -605,6 +609,33 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
         captureRuntimeError(error, 'even-g2-text-update', { container: 'footer' });
       }
     }
+
+    // Use the latest model so an expiry/new prefecture during BLE waits is reflected.
+    const areaContent = formatAreaText((this.lastModel ?? model).area);
+    if (areaContent !== this.lastAreaContent) {
+      if (!this.pageReady || this.operationState.stalled) return;
+      try {
+        const outcome = await this.runNativeOperation('text-area', this.sessionEpoch, async () => {
+          try {
+            return await this.bridge.textContainerUpgrade(
+              new TextContainerUpgrade({ containerID: 5, containerName: 'area', content: areaContent })
+            );
+          } catch {
+            // Never let the prefecture name reach diagnostics via an error message.
+            throw new Error('text-area upgrade failed');
+          }
+        });
+        if (outcome.status !== 'completed') return;
+        if (outcome.value === false) {
+          console.warn('[EvenG2Adapter] area textContainerUpgrade returned false (will retry)');
+        } else {
+          this.lastAreaContent = areaContent;
+        }
+      } catch (error) {
+        console.warn('[EvenG2Adapter] area textContainerUpgrade error:', error);
+        captureRuntimeError(error, 'even-g2-text-update', { container: 'area' });
+      }
+    }
   }
 
   /**
@@ -732,7 +763,7 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
     const footerContainer = new TextContainerProperty({
       xPosition: 0,
       yPosition: 248,
-      width: 576,
+      width: 392,
       height: 40,
       borderWidth: 0,
       paddingLength: 0,
@@ -742,8 +773,21 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
       isEventCapture: 0,
       zOrderIndex: 4,
     });
+    const areaContainer = new TextContainerProperty({
+      xPosition: 392,
+      yPosition: 248,
+      width: 160,
+      height: 40,
+      borderWidth: 0,
+      paddingLength: 0,
+      containerID: 5,
+      containerName: 'area',
+      content: '',
+      isEventCapture: 0,
+      zOrderIndex: 5,
+    });
     return {
-      textObject: [headerContainer, segmentContainer, footerContainer],
+      textObject: [headerContainer, segmentContainer, footerContainer, areaContainer],
       imageObject: [speedImageContainer],
     };
   }
@@ -804,7 +848,7 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
         if (!this.isConnected || this.sessionEpoch !== epoch) return;
         const outcome = await this.runNativeOperation('page-recover', epoch, () =>
           this.bridge.rebuildPageContainer(
-            new RebuildPageContainer({ containerTotalNum: 4, ...this.createPageDefinition() })
+            new RebuildPageContainer({ containerTotalNum: 5, ...this.createPageDefinition() })
           )
         );
         if (outcome.status === 'stalled') {
@@ -1176,6 +1220,7 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
     this.lastHeaderContent = '';
     this.lastSegmentContent = '';
     this.lastFooterContent = '';
+    this.lastAreaContent = '';
     this.lastRenderedSpeedKmh = null;
     this.lastRenderedIsEstimated = false;
     this.lastImageUpdateTimeMs = 0;
@@ -1195,7 +1240,10 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
   }
 
   private slowWarnMsFor(kind: BridgeOperationKind): number {
-    return kind === 'text-header' || kind === 'text-segment' || kind === 'text-footer'
+    return kind === 'text-header' ||
+      kind === 'text-segment' ||
+      kind === 'text-footer' ||
+      kind === 'text-area'
       ? this.textSlowWarnMs
       : this.imageSlowWarnMs;
   }

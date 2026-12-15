@@ -1,3 +1,5 @@
+import type { HudAreaState } from '../area/types';
+
 // SPEED_UNKNOWN: no speed to report, but the track position estimate is still alive,
 // so the route layout stays up (HUD_UI_UX_REQUIREMENTS 14.5). LOST is 14.6 位置喪失,
 // where the line and station names come down as well.
@@ -35,4 +37,6 @@ export type HudViewModel = {
   statusMode: HudStatusMode;
   rawFormattedText: string;    // Text representation for G2 glasses text mode
   timestampMs: number;
+  /** Confirmed prefecture for display only. Never part of rawFormattedText or telemetry. */
+  area?: HudAreaState;
 };

@@ -150,6 +150,16 @@ tests/                         # Vitest 単体テスト & GPSログ再生器
 
 ---
 
+## データの出典
+
+出典: 国土数値情報（鉄道データ N02-23、行政区域データ N03 2026年1月1日時点）（国土交通省）を加工して作成。
+
+- 原典: https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2023.html （鉄道データ）、https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html （行政区域データ）
+- ライセンス: CC BY 4.0（https://creativecommons.org/licenses/by/4.0/）
+- 鉄道データ（N02-23）と行政区域データ（N03）を、本アプリ用に加工している（路線・駅データの生成、都道府県境界の単純化と切り抜き）。加工の手順は `docs/ADMIN_BOUNDARIES.md` を参照。
+
+アプリのホーム画面の下部にも、同じ出典を表示している。
+
 ## データ更新方法 (静的鉄道データ)
 
 新しい路線や駅を追加・更新する場合は、`src/data/sample/` 内の JSON ファイルを更新してください。
