@@ -94,7 +94,7 @@ describe('HybridEvenG2Adapter', () => {
     expect(await adapter.connect()).toBe(true);
     const page = sdk.bridge.createStartUpPageContainer.mock.calls[0][0];
     const containers = [...page.textObject, ...page.imageObject];
-    expect(new Set(containers.map((item: any) => item.zOrderIndex)).size).toBe(4);
+    expect(new Set(containers.map((item: any) => item.zOrderIndex)).size).toBe(5);
     expect(containers.filter((item: any) => item.isEventCapture === 1)).toHaveLength(1);
 
     sdk.bridge.textContainerUpgrade.mockResolvedValueOnce(false);
