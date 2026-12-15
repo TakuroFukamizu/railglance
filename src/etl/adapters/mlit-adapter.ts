@@ -27,6 +27,32 @@ const KANTO_BUFFER = { minLat: 34.5, maxLat: 37.75, minLon: 138.0, maxLon: 141.5
  */
 const JUNCTION_MERGE_GUARD_METERS = 300;
 const NEAREST_STATION_LIMIT_METERS = 1500;
+/**
+ * N02 sections also stop short of the platform itself, which leaves holes of 200-1000 m at
+ * stations (品川 979 m, 田端 693 m, 田町 459 m, 東京 457 m). A train standing at the platform
+ * is then hundreds of metres from any polyline of the line it is on, and a parallel line with
+ * continuous geometry looks like the better match. Each end is extended along its own tangent
+ * into the platform, so the geometry reaches it without inventing a curve. Where another
+ * section arrives on the same track from the other side, each stops at the platform centre and
+ * they meet there; reaching the far end would overlap them by the platform length and count it
+ * twice in track offsets. Otherwise (a terminal, or a neighbour that ends off this track) the
+ * section runs on to the far end of the platform.
+ */
+const STATION_ENDPOINT_SNAP_METERS = 50;
+const METERS_PER_DEGREE_LAT = 111139;
+/**
+ * Where a neighbour meets this end at the platform centre, each side covers only half of the
+ * hole, so the snap distance would leave platforms under twice that uncovered. Only negligible
+ * extensions are skipped there.
+ */
+const MIN_MEETING_EXTENSION_METERS = 5;
+/** How far off the end tangent a platform vertex may sit and still be treated as this track. */
+const STATION_GEOMETRY_LATERAL_TOLERANCE_METERS = 80;
+
+interface StationEnd {
+  point: [number, number];
+  inner: [number, number];
+}
 
 export class MlitRailwayAdapter implements RailwaySourceAdapter {
   public sourceId = MLIT_SOURCE_ID;
@@ -71,6 +97,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
     const stationsByLine = new Map<string, Station[]>();
     const stationCodeById = new Map<string, string>();
     const stationGeometryByLine = new Map<string, Array<[number, number]>>();
+    const stationGeometryById = new Map<string, Array<[number, number]>>();
     for (const feature of stationFeatures) {
       const coordinates = this.lineCoordinates(feature);
       if (!coordinates || !coordinates.some(([lat, lon]) => this.inKanto(lat, lon))) continue;
@@ -94,6 +121,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
       if (!list.some((candidate) => candidate.id === station.id)) list.push(station);
       stationsByLine.set(line.id, list);
       stationGeometryByLine.set(line.id, [...(stationGeometryByLine.get(line.id) ?? []), ...coordinates]);
+      stationGeometryById.set(station.id, [...(stationGeometryById.get(station.id) ?? []), ...coordinates]);
     }
 
     const rawSectionsByKey = new Map<string, Array<Array<[number, number]>>>();
@@ -152,11 +180,14 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
     for (const [key, line] of lineByKey) {
       const lineStations = stationsByLine.get(line.id) ?? [];
       const lineSegments = rawSegmentsByLine.get(line.id) ?? [];
+      const stationById = new Map(lineStations.map((station) => [station.id, station]));
+      const extendChain = (chainSegments: TrackSegment[]) =>
+        this.extendChainToPlatforms(chainSegments, stationById, stationGeometryById);
       const orderedStations = this.orderSimpleConnectedLine(lineStations, lineSegments);
       if (orderedStations) {
         lines.push(line);
         stations.push(...orderedStations.map((station, index) => ({ ...station, sequence: index + 1 })));
-        segments.push(...lineSegments);
+        segments.push(...extendChain(lineSegments));
         continue;
       }
       const emittedChains = this.decomposeIntoLinearChains(lineStations, lineSegments)
@@ -180,7 +211,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
           name: names[index],
         });
         stations.push(...remappedStations);
-        segments.push(...chain.segments.map((segment) => {
+        segments.push(...extendChain(chain.segments).map((segment) => {
           const fromStationId = remappedIds.get(segment.fromStationId) ?? segment.fromStationId;
           const toStationId = remappedIds.get(segment.toStationId) ?? segment.toStationId;
           const endpointKey = [fromStationId, toStationId].sort().join(':');
@@ -240,6 +271,151 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
       name: String(feature.properties?.N02_003 ?? '路線名不明'),
       provenance: [provenance],
     };
+  }
+
+  /**
+   * Extends the ends of one emitted line's segments into their platforms. This runs after
+   * duplicates are resolved, so the synthetic end vertices never decide which of two
+   * same-station sections is kept, and per chain, so the section that meets an end at a platform
+   * centre is the one that continues the same line (at a branch station the other branch is a
+   * separate line and does not share track offsets with it). Each end is measured against the
+   * other segments' original ends, so the result does not depend on order.
+   */
+  private extendChainToPlatforms(
+    chainSegments: TrackSegment[],
+    stationById: Map<string, Station>,
+    stationGeometryById: Map<string, Array<[number, number]>>
+  ): TrackSegment[] {
+    const endsAtStation = new Map<string, Array<{ segmentId: string; end: StationEnd }>>();
+    for (const segment of chainSegments) {
+      const first = { segmentId: segment.id, end: this.stationEnd(segment.coordinates, 'first') };
+      const last = { segmentId: segment.id, end: this.stationEnd(segment.coordinates, 'last') };
+      endsAtStation.set(segment.fromStationId, [...(endsAtStation.get(segment.fromStationId) ?? []), first]);
+      endsAtStation.set(segment.toStationId, [...(endsAtStation.get(segment.toStationId) ?? []), last]);
+    }
+    const extend = (segment: TrackSegment, coordinates: Array<[number, number]>, end: 'first' | 'last') => {
+      const stationId = end === 'first' ? segment.fromStationId : segment.toStationId;
+      const station = stationById.get(stationId);
+      if (!station) return coordinates;
+      return this.extendEndToStation(
+        coordinates,
+        end,
+        station,
+        stationGeometryById.get(stationId) ?? [],
+        (endsAtStation.get(stationId) ?? []).filter((other) => other.segmentId !== segment.id).map((other) => other.end)
+      );
+    };
+    return chainSegments.map((segment) => ({
+      ...segment,
+      coordinates: extend(segment, extend(segment, segment.coordinates, 'last'), 'first'),
+    }));
+  }
+
+  /**
+   * One end of a section and a vertex far enough inwards that the direction between them is not
+   * set by one short vertex spacing.
+   */
+  private stationEnd(coordinates: Array<[number, number]>, end: 'first' | 'last'): StationEnd {
+    const endIndex = end === 'last' ? coordinates.length - 1 : 0;
+    const step = end === 'last' ? -1 : 1;
+    const point = coordinates[endIndex];
+    let baseIndex = endIndex + step;
+    while (
+      baseIndex + step >= 0 &&
+      baseIndex + step < coordinates.length &&
+      haversineDistance(point[0], point[1], coordinates[baseIndex][0], coordinates[baseIndex][1]) <
+        STATION_ENDPOINT_SNAP_METERS
+    ) {
+      baseIndex += step;
+    }
+    return { point, inner: coordinates[Math.min(Math.max(baseIndex, 0), coordinates.length - 1)] };
+  }
+
+  /**
+   * Extends one end of a section along its own tangent into its end station's platform, closing
+   * the hole N02 leaves between the last vertex and the platform. When a section from the other
+   * side ends on this track (`neighbourEnds`), the target is the platform centre, where that one
+   * meets it, and never past that section's own end; otherwise it is the far end, so the stop
+   * line is covered. Nothing is extended when the section already reaches the target (or, with
+   * nothing arriving from the other side, the station point), when no platform vertex lies along
+   * the end tangent (the end curves away or belongs to another branch), or when the hole is
+   * longer than this ETL already trusts.
+   */
+  private extendEndToStation(
+    coordinates: Array<[number, number]>,
+    end: 'first' | 'last',
+    station: Station,
+    stationGeometry: Array<[number, number]>,
+    neighbourEnds: StationEnd[]
+  ): Array<[number, number]> {
+    if (coordinates.length < 2) return coordinates;
+
+    const { point: endPoint, inner } = this.stationEnd(coordinates, end);
+    const metersPerDegreeLon = METERS_PER_DEGREE_LAT * Math.cos((endPoint[0] * Math.PI) / 180);
+    const toLocal = (point: [number, number]) => ({
+      x: (point[1] - endPoint[1]) * metersPerDegreeLon,
+      y: (point[0] - endPoint[0]) * METERS_PER_DEGREE_LAT,
+    });
+
+    const inward = toLocal(inner);
+    const length = Math.hypot(inward.x, inward.y);
+    if (length < 1) return coordinates;
+    const tangent = { x: -inward.x / length, y: -inward.y / length };
+
+    // Where the platform runs along this track, measured along the end tangent. Vertices behind
+    // the end count too: a section ending at the near edge of a long platform must aim for the
+    // centre of the whole platform, not of the part still ahead of it.
+    const alongTangent = (points: Array<[number, number]>) =>
+      points
+        .map((point) => {
+          const local = toLocal(point);
+          return {
+            along: local.x * tangent.x + local.y * tangent.y,
+            lateral: Math.abs(local.x * tangent.y - local.y * tangent.x),
+          };
+        })
+        .filter((candidate) => candidate.lateral <= STATION_GEOMETRY_LATERAL_TOLERANCE_METERS)
+        .map((candidate) => candidate.along);
+    const platformAlong = alongTangent(stationGeometry);
+    if (platformAlong.length === 0) return coordinates;
+
+    const nearEdge = Math.min(...platformAlong);
+    const farEdge = Math.max(...platformAlong);
+    // Sections arriving on this track from the other direction. One heading the same way (a
+    // sibling diverging short of the station, 品川) or ending off this track (田町) does not count.
+    const oncoming = alongTangent(
+      neighbourEnds
+        .filter((other) => {
+          const otherEnd = toLocal(other.point);
+          const otherInner = toLocal(other.inner);
+          return (otherEnd.x - otherInner.x) * tangent.x + (otherEnd.y - otherInner.y) * tangent.y < 0;
+        })
+        .map((other) => other.point)
+    );
+    let along: number;
+    let minimumExtension = STATION_ENDPOINT_SNAP_METERS;
+    if (oncoming.length > 0) {
+      // Meet it at the centre, and never run past its end: if it already covers part of the
+      // platform, the two meet where it ends instead of overlapping.
+      along = Math.min((nearEdge + farEdge) / 2, ...oncoming);
+      minimumExtension = MIN_MEETING_EXTENSION_METERS;
+    } else {
+      // N02 often puts the station point on one edge of the platform, so this only applies when
+      // nothing has to be met at the centre.
+      const alreadyAtStationPoint = coordinates.some(
+        ([latitude, longitude]) =>
+          haversineDistance(latitude, longitude, station.latitude, station.longitude) <= STATION_ENDPOINT_SNAP_METERS
+      );
+      if (alreadyAtStationPoint) return coordinates;
+      along = farEdge;
+    }
+    if (along <= minimumExtension || along > NEAREST_STATION_LIMIT_METERS) return coordinates;
+
+    const extended: [number, number] = [
+      endPoint[0] + (tangent.y * along) / METERS_PER_DEGREE_LAT,
+      endPoint[1] + (tangent.x * along) / metersPerDegreeLon,
+    ];
+    return end === 'last' ? [...coordinates, extended] : [extended, ...coordinates];
   }
 
   /**

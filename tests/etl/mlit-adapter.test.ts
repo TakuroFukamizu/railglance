@@ -31,6 +31,30 @@ function stationFeature(name: string, code: string, lon: number, lat: number) {
   };
 }
 
+/** A platform drawn as a line along the track, which is how N02 stores most stations. */
+function platformFeature(name: string, code: string, lon: number, ...lats: number[]) {
+  return {
+    type: 'Feature',
+    properties: { ...BASE_PROPERTIES, N02_005: name, N02_005c: code },
+    geometry: { type: 'LineString', coordinates: lats.map((lat) => [lon, lat]) },
+  };
+}
+
+function segmentBetween(segments: TrackSegment[], stations: Station[], fromName: string, toName: string) {
+  const idOf = (name: string) => stations.find((station) => station.name === name)!.id;
+  const ids = [idOf(fromName), idOf(toName)];
+  const segment = segments.find(
+    (candidate) => ids.includes(candidate.fromStationId) && ids.includes(candidate.toStationId),
+  )!;
+  // Orient the polyline fromName -> toName regardless of how it was stored.
+  return segment.fromStationId === ids[0] ? segment.coordinates : [...segment.coordinates].reverse();
+}
+
+/** Metres along a north-south test line between two latitudes. */
+function northSouthMeters(fromLat: number, toLat: number): number {
+  return (toLat - fromLat) * 111139;
+}
+
 function sectionFeature(coordinates: Array<[number, number]>) {
   return {
     type: 'Feature',
@@ -455,6 +479,246 @@ describe('MlitRailwayAdapter', () => {
 
     expect(result.stations.map((station) => station.name)).toEqual(['始点', '長駅', '終点']);
     expect(result.segments).toHaveLength(2);
+  });
+
+  // Issue #70 part 3: N02 sections also stop short of the platform, leaving 200-1000 m holes
+  // at stations (品川 979 m, 田端 693 m). A train at the platform is then far from the geometry
+  // of the line it is actually on, and a parallel line looks like the better match.
+  it('extends a section along its tangent to the platform it stops short of', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        platformFeature('終点', '002', 139, 35.0105, 35.0115),
+      ],
+      // Ends at 35.008, about 270 m short of the platform.
+      [sectionFeature([[139, 35], [139, 35.004], [139, 35.008]])],
+    );
+
+    expect(result.segments).toHaveLength(1);
+    const coordinates = result.segments[0].coordinates;
+    expect(coordinates).toHaveLength(4);
+    // Reaches the far end of the platform, staying on the section's own bearing.
+    expect(coordinates[3][0]).toBeCloseTo(35.0115, 4);
+    expect(coordinates[3][1]).toBeCloseTo(139, 6);
+  });
+
+  it('does not extend when the station lies behind the end', async () => {
+    const result = await loadFixture(
+      [
+        platformFeature('始点', '001', 139, 34.999, 35.0),
+        stationFeature('終点', '002', 139, 35.01),
+      ],
+      // Runs from 35.0 (right at 始点) to 35.01 (at 終点): nothing to extend at either end.
+      [sectionFeature([[139, 35], [139, 35.005], [139, 35.01]])],
+    );
+
+    expect(result.segments).toHaveLength(1);
+    expect(result.segments[0].coordinates).toHaveLength(3);
+  });
+
+  it('does not extend a section that already runs past the platform', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        // Sits beside a middle vertex, so the track already covers this platform.
+        platformFeature('中間', '002', 139, 35.0049, 35.0051),
+        stationFeature('終点', '003', 139, 35.01),
+      ],
+      [sectionFeature([[139, 35], [139, 35.005]]), sectionFeature([[139, 35.005], [139, 35.01]])],
+    );
+
+    expect(result.segments).toHaveLength(2);
+    expect(result.segments.map((segment) => segment.coordinates.length)).toEqual([2, 2]);
+  });
+
+  // Both neighbours of an intermediate station are extended, so stopping at the far end of the
+  // platform would make them overlap by its whole length and double-count it in track offsets.
+  it('extends the two sections at an intermediate station to meet at the platform centre', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        // 300 m platform from 35.0100 to 35.0127, centre 35.01135.
+        platformFeature('中間', '002', 139, 35.01, 35.01135, 35.0127),
+        stationFeature('終点', '003', 139, 35.0227),
+      ],
+      [
+        sectionFeature([[139, 35], [139, 35.005], [139, 35.009]]),
+        sectionFeature([[139, 35.0137], [139, 35.018], [139, 35.0227]]),
+      ],
+    );
+
+    expect(result.segments).toHaveLength(2);
+    const before = segmentBetween(result.segments, result.stations, '始点', '中間');
+    const after = segmentBetween(result.segments, result.stations, '中間', '終点');
+    const beforeEnd = before[before.length - 1][0];
+    const afterStart = after[0][0];
+    expect(beforeEnd).toBeCloseTo(35.01135, 4);
+    expect(afterStart).toBeCloseTo(35.01135, 4);
+    expect(Math.abs(northSouthMeters(beforeEnd, afterStart))).toBeLessThan(5);
+  });
+
+  it('does not run sections that end at the edges of a long platform across each other', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        // 800 m platform (新宿三丁目-like) whose midpoint is 400 m from either edge.
+        platformFeature('中間', '002', 139, 35.01, 35.0136, 35.0172),
+        stationFeature('終点', '003', 139, 35.0272),
+      ],
+      [
+        sectionFeature([[139, 35], [139, 35.005], [139, 35.01]]),
+        sectionFeature([[139, 35.0172], [139, 35.022], [139, 35.0272]]),
+      ],
+    );
+
+    const before = segmentBetween(result.segments, result.stations, '始点', '中間');
+    const after = segmentBetween(result.segments, result.stations, '中間', '終点');
+    const beforeEnd = before[before.length - 1][0];
+    const afterStart = after[0][0];
+    // Neither section may run past where the other one starts.
+    expect(beforeEnd).toBeLessThanOrEqual(afterStart + 0.00005);
+    expect(Math.abs(northSouthMeters(beforeEnd, afterStart))).toBeLessThan(5);
+  });
+
+  // N02 places a two-vertex platform's station point on one of its ends, so a section starting
+  // there looks "at the station" while the platform still runs back towards its neighbour.
+  it('closes the platform when one neighbour starts at the station point on its edge', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        // Station point lands on 35.0127, the far edge of a 300 m platform.
+        platformFeature('中間', '002', 139, 35.01, 35.0127),
+        stationFeature('終点', '003', 139, 35.0227),
+      ],
+      [
+        sectionFeature([[139, 35], [139, 35.005], [139, 35.01]]),
+        sectionFeature([[139, 35.0127], [139, 35.018], [139, 35.0227]]),
+      ],
+    );
+
+    const before = segmentBetween(result.segments, result.stations, '始点', '中間');
+    const after = segmentBetween(result.segments, result.stations, '中間', '終点');
+    expect(Math.abs(northSouthMeters(before[before.length - 1][0], after[0][0]))).toBeLessThan(5);
+  });
+
+  it('does not extend back over a neighbour that already covers the platform', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        // 300 m platform 35.0100-35.0127; the first section already runs along all of it.
+        platformFeature('中間', '002', 139, 35.01, 35.01135, 35.0127),
+        stationFeature('終点', '003', 139, 35.0227),
+      ],
+      [
+        sectionFeature([[139, 35], [139, 35.005], [139, 35.0127]]),
+        sectionFeature([[139, 35.0127], [139, 35.018], [139, 35.0227]]),
+      ],
+    );
+
+    const before = segmentBetween(result.segments, result.stations, '始点', '中間');
+    const after = segmentBetween(result.segments, result.stations, '中間', '終点');
+    expect(before).toHaveLength(3);
+    expect(after).toHaveLength(3);
+  });
+
+  // Two routes that diverge short of the station both end at the divergence point (品川 on the
+  // 東海道線: 蒲田〜品川 and 武蔵小杉〜品川). They head the same way, so neither covers the platform
+  // for the other and both are extended.
+  it('extends sibling sections that end at the same point heading into the station', async () => {
+    const result = await loadFixture(
+      [
+        platformFeature('終点', '001', 139, 35.0105, 35.011, 35.0115),
+        stationFeature('西', '002', 138.99, 35),
+        stationFeature('東', '003', 139.01, 35),
+      ],
+      [
+        sectionFeature([[138.99, 35], [139, 35.004], [139, 35.008]]),
+        sectionFeature([[139.01, 35], [139, 35.004], [139, 35.008]]),
+      ],
+    );
+
+    expect(result.segments).toHaveLength(2);
+    for (const segment of result.segments) {
+      const end = segment.coordinates[segment.coordinates.length - 1];
+      expect(end[0]).toBeGreaterThan(35.0104);
+    }
+  });
+
+  // 田町 on the 東海道線: the station has two neighbours, but the section on the far side ends
+  // hundreds of metres off this track, so nothing meets this section at the platform centre.
+  it('runs on to the far end when nothing arrives from the other side on this track', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        platformFeature('中間', '002', 139, 35.01, 35.01135, 35.0127),
+        stationFeature('終点', '003', 139.0033, 35.0227),
+      ],
+      [
+        sectionFeature([[139, 35], [139, 35.005], [139, 35.009]]),
+        // Leaves 中間 about 300 m east of the platform.
+        sectionFeature([[139.0033, 35.0137], [139.0033, 35.018], [139.0033, 35.0227]]),
+      ],
+    );
+
+    expect(result.segments).toHaveLength(2);
+    const before = segmentBetween(result.segments, result.stations, '始点', '中間');
+    expect(before[before.length - 1][0]).toBeCloseTo(35.0127, 4);
+  });
+
+  // 東松原 on the 井の頭線: both sections stop at the edges of a 98 m platform, so each is less
+  // than 50 m from the centre, but together they still leave the whole platform uncovered.
+  it('closes a short platform between two sections that stop at its edges', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        // 89 m platform from 35.0100 to 35.0108.
+        platformFeature('中間', '002', 139, 35.01, 35.0104, 35.0108),
+        stationFeature('終点', '003', 139, 35.0208),
+      ],
+      [
+        sectionFeature([[139, 35], [139, 35.005], [139, 35.01]]),
+        sectionFeature([[139, 35.0108], [139, 35.015], [139, 35.0208]]),
+      ],
+    );
+
+    const before = segmentBetween(result.segments, result.stations, '始点', '中間');
+    const after = segmentBetween(result.segments, result.stations, '中間', '終点');
+    expect(Math.abs(northSouthMeters(before[before.length - 1][0], after[0][0]))).toBeLessThan(5);
+  });
+
+  it('does not extend when the end tangent points wide of the platform', async () => {
+    const result = await loadFixture(
+      [
+        stationFeature('始点', '001', 139, 35),
+        platformFeature('終点', '002', 139, 35.0105, 35.0115),
+      ],
+      // Curves east before stopping, so its tangent misses the platform by more than 200 m.
+      [sectionFeature([[139, 35], [139, 35.006], [139.0015, 35.008]])],
+    );
+
+    expect(result.segments).toHaveLength(1);
+    expect(result.segments[0].coordinates).toHaveLength(3);
+  });
+
+  it('keeps the more detailed of two same-station sections regardless of extension', async () => {
+    const result = await loadFixture(
+      [
+        platformFeature('始点', '001', 139, 34.999, 35),
+        platformFeature('終点', '002', 139, 35.01, 35.011),
+      ],
+      [
+        // Reaches both platforms with 6 vertices of its own.
+        sectionFeature([[139, 35], [139, 35.002], [139, 35.004], [139, 35.006], [139, 35.008], [139, 35.011]]),
+        // A coarser parallel trace with 5 vertices that stops short at both ends.
+        sectionFeature([
+          [139.0002, 35.0015], [139.0002, 35.003], [139.0002, 35.005], [139.0002, 35.007], [139.0002, 35.009],
+        ]),
+      ],
+    );
+
+    expect(result.segments).toHaveLength(1);
+    expect(result.segments[0].coordinates).toHaveLength(6);
+    expect(result.segments[0].coordinates.every(([, longitude]) => longitude === 139)).toBe(true);
   });
 
   it('leaves a branch junction alone', async () => {
