@@ -27,6 +27,8 @@ export type HudFooterState = {
   statusRight: string;         // e.g. "GPS", "GPS弱", "DR 8s", "補正中", "測位中"
 };
 
+import type { HudAreaState } from '../area/types';
+
 export type HudViewModel = {
   header: HudHeaderState;
   speed: HudSpeedState;
@@ -35,4 +37,6 @@ export type HudViewModel = {
   statusMode: HudStatusMode;
   rawFormattedText: string;    // Text representation for G2 glasses text mode
   timestampMs: number;
+  /** Confirmed prefecture for display only. Never part of rawFormattedText or telemetry. */
+  area?: HudAreaState;
 };

@@ -66,7 +66,7 @@ export interface HybridEvenG2AdapterOptions {
 
 export interface EvenG2Adapter {
   connect(): Promise<boolean>;
-  render(model: HudViewModel): Promise<void>;
+  render(model: HudViewModel, options?: { logOutput?: boolean }): Promise<void>;
   clear(): Promise<void>;
   getLastImageResult(): string;
   /** True while the native page is connected and accepting HUD updates. */
@@ -413,7 +413,7 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
    * Non-blocking for the caller: web preview updates immediately, Glass flush is
    * scheduled as a coalesced latest-wins bridge operation.
    */
-  public async render(model: HudViewModel): Promise<void> {
+  public async render(model: HudViewModel, options?: { logOutput?: boolean }): Promise<void> {
     this.lastModel = model;
     this.renderGeneration += 1;
     this.hudDirty = true;
@@ -428,7 +428,9 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
     // Web / console preview must never wait on BLE — including when the glass
     // transport is stalled. GPS / speed / route matching keep moving.
     const formattedText = model.rawFormattedText;
-    console.log('[EvenG2 HUD Output]:\n' + formattedText);
+    if (options?.logOutput !== false) {
+      console.log('[EvenG2 HUD Output]:\n' + formattedText);
+    }
     if (this.onRenderCallback) {
       this.onRenderCallback(formattedText, model);
     }

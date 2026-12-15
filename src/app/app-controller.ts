@@ -2,6 +2,8 @@ import { TrackingConfig } from '../config/tracking-config';
 import { LocationSample, FullSpeedState, SpeedEstimate } from '../domain/models/location';
 import { JourneyState, RouteMatch, shouldDisplaySelectedRoute } from '../domain/models/railway';
 import { HudViewModel } from '../domain/models/hud';
+import { PrefectureTracker } from '../domain/area/prefecture-tracker';
+import type { AdministrativeAreaLookup } from '../domain/area/types';
 import { SpeedEstimator } from '../domain/speed/speed-estimator';
 import { MapMatcher } from '../domain/railway/map-matcher';
 import { JourneyStateEstimator } from '../domain/railway/journey-state-estimator';
@@ -50,6 +52,10 @@ export interface AppControllerOptions {
    * the default; values beyond {@link MAX_TIMER_DELAY_MS} are clamped.
    */
   locationLifecycleTimeoutMs?: number;
+  /** Enables prefecture display. Without it `HudViewModel.area` is always undefined. */
+  areaLookup?: AdministrativeAreaLookup;
+  /** Monotonic clock for the prefecture tracker. Defaults to `performance.now()`. */
+  areaNow?: () => number;
 }
 
 /**
@@ -109,6 +115,11 @@ export class AppController {
   private activeLocationProvider: LocationProvider | null = null;
   private readonly locationLifecycleTimeoutMs: number;
 
+  // Prefecture display. Only present when an areaLookup was supplied.
+  private readonly prefectureTracker: PrefectureTracker | null;
+  private readonly areaNow: () => number;
+  private crossingTimerId: ReturnType<typeof setTimeout> | null = null;
+
   constructor(
     private locationProvider: LocationProvider,
     private mapMatcher: MapMatcher,
@@ -120,6 +131,8 @@ export class AppController {
     options: AppControllerOptions = {}
   ) {
     this.locationLifecycleTimeoutMs = resolveLocationLifecycleTimeoutMs(options.locationLifecycleTimeoutMs);
+    this.prefectureTracker = options.areaLookup ? new PrefectureTracker(options.areaLookup) : null;
+    this.areaNow = options.areaNow ?? (() => performance.now());
     this.speedEstimator = new SpeedEstimator(config);
     this.hudRenderer = new HudRenderer();
 
@@ -291,6 +304,8 @@ export class AppController {
 
     // Wait for any queued start/switch to settle before stopping the provider.
     await this.enqueueLocationLifecycle(() => this.deactivateLocationProvider());
+    // Drop the prefecture state before the glass is cleared so no stale name survives a restart.
+    this.resetArea();
     await this.evenG2Adapter.clear();
     await this.logger.shutdown();
   }
@@ -383,6 +398,7 @@ export class AppController {
         provider.start(
           (sample) => {
             if (generation !== this.locationGeneration) return;
+            this.observeArea(sample);
             void this.onLocationUpdate(sample).catch((error) => {
               captureRuntimeError(error, 'location-update-processing');
               console.warn('[AppController] Location update processing failed:', error);
@@ -437,6 +453,69 @@ export class AppController {
     this.mapMatcher.reset();
     this.latestSample = null;
     this.currentMatch = null;
+    this.resetArea();
+  }
+
+  /** Feeds the prefecture tracker. Failures must never block route tracking, and never carry the sample. */
+  private observeArea(sample: LocationSample): void {
+    const tracker = this.prefectureTracker;
+    if (!tracker) return;
+    try {
+      const { changed } = tracker.observe(sample, this.areaNow());
+      if (!changed) return;
+      this.scheduleCrossingExpiry();
+      this.renderAreaOnly();
+    } catch (error) {
+      captureRuntimeError(error, 'area-observe');
+    }
+  }
+
+  private scheduleCrossingExpiry(): void {
+    this.clearCrossingTimer();
+    const tracker = this.prefectureTracker;
+    if (!tracker) return;
+    const until = tracker.crossingUntilMs();
+    if (until === null) return;
+    const delay = Math.max(0, until - this.areaNow());
+    this.crossingTimerId = setTimeout(() => {
+      this.crossingTimerId = null;
+      try {
+        tracker.expireCrossing();
+        this.renderAreaOnly();
+      } catch (error) {
+        captureRuntimeError(error, 'area-expire');
+      }
+    }, delay);
+  }
+
+  private clearCrossingTimer(): void {
+    if (this.crossingTimerId !== null) {
+      clearTimeout(this.crossingTimerId);
+      this.crossingTimerId = null;
+    }
+  }
+
+  /** Re-renders with only `area` replaced. Does not run a render tick and does not log the HUD text. */
+  private renderAreaOnly(): void {
+    const tracker = this.prefectureTracker;
+    if (!tracker) return;
+    this.currentViewModel = { ...this.currentViewModel, area: tracker.snapshot(this.areaNow()) };
+    void Promise.resolve(this.evenG2Adapter.render(this.currentViewModel, { logOutput: false })).catch((error) => {
+      console.warn('[AppController] Even G2 area render notice:', error);
+      captureRuntimeError(error, 'even-g2-render');
+    });
+  }
+
+  private resetArea(): void {
+    const tracker = this.prefectureTracker;
+    if (!tracker) return;
+    this.clearCrossingTimer();
+    tracker.reset();
+    this.currentViewModel = { ...this.currentViewModel, area: { prefectureName: null, isCrossing: false } };
+    void Promise.resolve(this.evenG2Adapter.render(this.currentViewModel, { logOutput: false })).catch((error) => {
+      console.warn('[AppController] Even G2 area render notice:', error);
+      captureRuntimeError(error, 'even-g2-render');
+    });
   }
 
   private toLocationProviderError(error: unknown): { message: string } {
@@ -576,7 +655,8 @@ export class AppController {
     this.currentViewModel = this.hudRenderer.createViewModel(
       this.currentFullSpeedState,
       this.currentJourney,
-      now
+      now,
+      this.prefectureTracker?.snapshot(this.areaNow())
     );
 
     // render() is non-blocking for Glass BLE (coalesced flush). Do not let a
