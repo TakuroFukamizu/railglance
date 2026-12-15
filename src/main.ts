@@ -540,7 +540,20 @@ async function init() {
     }
   };
   motionController.subscribe(renderMotionBanner);
-  motionBannerButton?.addEventListener('click', () => void motionController.request());
+  motionBannerButton?.addEventListener('click', () => {
+    // request() reaches DeviceMotionEvent.requestPermission() synchronously, which
+    // WebKit needs to prompt; only the reporting below waits for the outcome.
+    void motionController.request().then(() => {
+      const status = motionSensorProvider.getPermissionStatus();
+      if (status === 'granted') return;
+      // Issue #84: send the raw WebView answer so a refusal by the host can be told
+      // apart from a lost user gesture. No-op in builds without a Sentry DSN.
+      captureRuntimeError(new Error(`Motion permission not granted: ${status}`), 'motion-permission', {
+        status,
+        detail: motionSensorProvider.getLastPermissionDetail(),
+      });
+    });
+  });
   renderMotionBanner();
 
   document.getElementById('btn-replay-odakyu')?.addEventListener('click', () => {
