@@ -144,4 +144,30 @@ describe('AppController track condition', () => {
     expect(model?.statusMode).toBe('SPEED_UNKNOWN');
     expect(model?.segment.trackGeometryText).toContain('R400m');
   });
+
+  it('still clears the track geometry on a fix too inaccurate to use', async () => {
+    // isValid is also false for a fix beyond maxGpsAccuracyMeters; unlike an unknown speed,
+    // that position cannot carry a section that was already showing.
+    const render = vi.fn<(model: HudViewModel) => Promise<void>>().mockResolvedValue(undefined);
+    const controller = new AppController(
+      { start: vi.fn(), stop: vi.fn() },
+      { match: vi.fn().mockResolvedValue(match), reset: vi.fn() } as any,
+      new JourneyStateEstimator(repository, DEFAULT_TRACKING_CONFIG),
+      repository,
+      { connect: async () => true, render, clear: vi.fn(), getLastImageResult: () => 'none' },
+      new EstimationLogger(),
+      DEFAULT_TRACKING_CONFIG
+    );
+
+    await controller.onLocationUpdate(sample(1_000));
+    await controller.onLocationUpdate(sample(2_000));
+    const now = vi.spyOn(Date, 'now').mockReturnValue(2_200);
+    await (controller as any).onRenderTick();
+    expect(render.mock.calls.at(-1)?.[0].segment.trackGeometryText).toContain('R400m');
+
+    await controller.onLocationUpdate({ ...sample(3_000), accuracyMeters: DEFAULT_TRACKING_CONFIG.maxGpsAccuracyMeters + 100 });
+    now.mockReturnValue(3_100);
+    await (controller as any).onRenderTick();
+    expect(render.mock.calls.at(-1)?.[0].segment.trackGeometryText).toBe('');
+  });
 });

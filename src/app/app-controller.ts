@@ -574,12 +574,15 @@ export class AppController {
       this.toNavigationDirection(this.currentJourney.direction)
     );
 
-    // Before the GPS_UNAVAILABLE override below: an unknown speed is not a lost track
-    // position, and the geometry stays while that position does (design doc 7.2).
+    // isValid is false for two reasons. A fix beyond maxGpsAccuracyMeters cannot place the
+    // train on a section, so it clears the geometry as before; an unknown speed alone is
+    // not a lost track position, and the geometry stays while that position does (7.2).
+    const speedUnknown = this.currentFullSpeedState.selectedEstimate.source === 'unknown';
+    const gpsUnusable = !this.currentFullSpeedState.isValid && !speedUnknown;
     const trackCondition = this.trackConditionEstimator.update({
       segment: currentSeg,
       navState: this.currentFullSpeedState.navState,
-      journey: this.currentJourney,
+      journey: gpsUnusable ? { ...this.currentJourney, status: 'GPS_UNAVAILABLE' } : this.currentJourney,
       nowMs: now,
     });
 
