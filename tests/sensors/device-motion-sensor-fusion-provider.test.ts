@@ -184,6 +184,21 @@ describe('DeviceMotionSensorFusionProvider permission state', () => {
     expect(provider.getLastPermissionDetail()).toBe('resolved:denied');
   });
 
+  it('marks the detail when the page runs inside a frame', async () => {
+    // WebKit also resolves 'denied' without asking anyone for framed documents that
+    // lack the accelerometer/gyroscope permissions policy.
+    vi.useFakeTimers();
+    installWindow({ requestPermission: async () => 'denied' });
+    const win = (globalThis as unknown as { window: Record<string, unknown> }).window;
+    win.self = win;
+    win.top = {};
+    const provider = new DeviceMotionSensorFusionProvider();
+    const pending = provider.requestPermission();
+    await vi.advanceTimersByTimeAsync(300);
+    await pending;
+    expect(provider.getLastPermissionDetail()).toBe('resolved:denied,framed');
+  });
+
   it('records the error name when requestPermission rejects', async () => {
     vi.useFakeTimers();
     installWindow({

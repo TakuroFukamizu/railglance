@@ -94,13 +94,17 @@ export function createMotionBannerController(deps: MotionBannerControllerDeps): 
   // State captured when a request starts. The real provider flips its state before
   // requestPermission() resolves, and the requesting wording must not follow it.
   let requestingFrom: MotionPermissionState | null = null;
+  // Same for the detail: a retry rewrites it before the request settles.
+  let requestingDetail: string | null = null;
   let timer: unknown = null;
   let listeners: Array<(view: MotionBannerView) => void> = [];
 
+  const currentDetail = () => deps.provider.getLastPermissionDetail?.() ?? null;
   const view = () => {
-    const state =
-      phase === 'requesting' && requestingFrom !== null ? requestingFrom : deps.provider.getPermissionStatus();
-    return buildMotionBannerView(state, phase, deps.provider.getLastPermissionDetail?.() ?? null);
+    if (phase === 'requesting' && requestingFrom !== null) {
+      return buildMotionBannerView(requestingFrom, phase, requestingDetail);
+    }
+    return buildMotionBannerView(deps.provider.getPermissionStatus(), phase, currentDetail());
   };
   const emit = () => {
     const v = view();
@@ -124,6 +128,7 @@ export function createMotionBannerController(deps: MotionBannerControllerDeps): 
     async request() {
       clearTimer();
       requestingFrom = deps.provider.getPermissionStatus();
+      requestingDetail = currentDetail();
       setPhase('requesting');
       let granted = false;
       try {
@@ -132,6 +137,7 @@ export function createMotionBannerController(deps: MotionBannerControllerDeps): 
         granted = false;
       }
       requestingFrom = null;
+      requestingDetail = null;
       if (!granted) {
         setPhase('idle');
         return;

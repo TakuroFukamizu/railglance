@@ -189,6 +189,28 @@ describe('createMotionBannerController', () => {
     expect(controller.getView().message).toContain('（詳細: resolved:denied）');
   });
 
+  it('keeps the previous detail while a retry is in flight', async () => {
+    const provider = fakeProvider('denied', 'denied');
+    let detail = 'resolved:denied';
+    provider.getLastPermissionDetail = () => detail;
+    let release: () => void = () => {};
+    provider.requestPermission = async () => {
+      detail = 'rejected:NotAllowedError';
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return false;
+    };
+    const controller = createMotionBannerController({ provider });
+
+    const pending = controller.request();
+    expect(controller.getView().message).toContain('（詳細: resolved:denied）');
+
+    release();
+    await pending;
+    expect(controller.getView().message).toContain('（詳細: rejected:NotAllowedError）');
+  });
+
   it('returns to idle with the denial wording when denied', async () => {
     const controller = createMotionBannerController({ provider: fakeProvider('unknown', 'denied') });
     await controller.request();

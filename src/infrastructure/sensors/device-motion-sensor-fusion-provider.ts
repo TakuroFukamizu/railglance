@@ -70,7 +70,7 @@ export class DeviceMotionSensorFusionProvider implements SensorFusionProvider {
         // Must stay the first await: WebKit only prompts while the tap gesture is live.
         const state = await DeviceMotionEventAny.requestPermission();
         console.log('[SensorFusion] DeviceMotionEvent.requestPermission returned:', state);
-        this.lastPermissionDetail = `resolved:${String(state)}`;
+        this.lastPermissionDetail = this.describeOutcome(`resolved:${String(state)}`);
 
         if (state === 'granted') {
           this.setPermissionStatus('granted');
@@ -92,7 +92,9 @@ export class DeviceMotionSensorFusionProvider implements SensorFusionProvider {
       console.warn('[SensorFusion] Exception during requestPermission:', err);
       // DOMException is not an Error subclass on every WebKit, so read the name structurally.
       const errorName = (err as { name?: unknown } | null)?.name;
-      this.lastPermissionDetail = `rejected:${typeof errorName === 'string' ? errorName : String(err)}`;
+      this.lastPermissionDetail = this.describeOutcome(
+        `rejected:${typeof errorName === 'string' ? errorName : String(err)}`
+      );
       // Fallback check if events arrive anyway
       await new Promise((res) => setTimeout(res, 200));
       if (this.hasReceivedEvent) {
@@ -102,6 +104,20 @@ export class DeviceMotionSensorFusionProvider implements SensorFusionProvider {
       this.setPermissionStatus('denied');
       return false;
     }
+  }
+
+  /**
+   * WebKit also resolves 'denied' without asking anyone when the document is framed
+   * without the accelerometer/gyroscope permissions policy, so note framing too.
+   */
+  private describeOutcome(outcome: string): string {
+    let framed = false;
+    try {
+      framed = window.top !== window.self;
+    } catch {
+      framed = true;
+    }
+    return framed ? `${outcome},framed` : outcome;
   }
 
   private startListening(): void {

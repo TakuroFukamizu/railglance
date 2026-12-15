@@ -547,7 +547,7 @@ async function init() {
       const status = motionSensorProvider.getPermissionStatus();
       if (status === 'granted') return;
       // Issue #84: send the raw WebView answer so a refusal by the host can be told
-      // apart from a lost user gesture. No-op unless diagnostics are enabled.
+      // apart from a lost user gesture. No-op in builds without a Sentry DSN.
       captureRuntimeError(new Error(`Motion permission not granted: ${status}`), 'motion-permission', {
         status,
         detail: motionSensorProvider.getLastPermissionDetail(),
