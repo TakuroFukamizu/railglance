@@ -112,6 +112,46 @@ describe('HybridEvenG2Adapter', () => {
     expect(headerCalls.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('sends the geometry text as a second line of the segment container', async () => {
+    const adapter = new HybridEvenG2Adapter();
+    await adapter.connect();
+    const model = viewModel('80');
+    await adapter.render({ ...model, segment: { ...model.segment, trackGeometryText: 'R400m  登25‰' } });
+    await flushBridge();
+
+    const segmentCalls = sdk.bridge.textContainerUpgrade.mock.calls.filter(
+      ([update]) => update.containerName === 'segment'
+    );
+    expect(segmentCalls.at(-1)?.[0].content.endsWith('\nR400m  登25‰')).toBe(true);
+  });
+
+  it('sends a single-line segment when there is no geometry text', async () => {
+    const adapter = new HybridEvenG2Adapter();
+    await adapter.connect();
+    await adapter.render(viewModel('80'));
+    await flushBridge();
+
+    const segmentCalls = sdk.bridge.textContainerUpgrade.mock.calls.filter(
+      ([update]) => update.containerName === 'segment'
+    );
+    expect(segmentCalls.length).toBeGreaterThan(0);
+    expect(segmentCalls.at(-1)?.[0].content).not.toContain('\n');
+  });
+
+  it('lays out the segment container between the speed image and the footer', async () => {
+    const adapter = new HybridEvenG2Adapter();
+    await adapter.connect();
+    const page = sdk.bridge.createStartUpPageContainer.mock.calls[0][0];
+    const segment = page.textObject.find((item: any) => item.containerName === 'segment');
+    const footer = page.textObject.find((item: any) => item.containerName === 'footer');
+    const speed = page.imageObject.find((item: any) => item.containerName === 'speed_img');
+
+    expect(segment.yPosition).toBe(172);
+    expect(segment.height).toBe(72);
+    expect(speed.yPosition + speed.height).toBeLessThanOrEqual(segment.yPosition);
+    expect(segment.yPosition + segment.height).toBeLessThanOrEqual(footer.yPosition);
+  });
+
   it('never overlaps native image transfers even when render calls overlap', async () => {
     let active = 0;
     let maxActive = 0;
