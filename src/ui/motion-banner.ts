@@ -26,14 +26,16 @@ export function buildMotionBannerView(
       }
       return HIDDEN;
     case 'denied':
-      // Inside Even App the WebView answers the request itself (no iOS dialog, no
-      // per-app switch in Settings), and WebKit caches the answer for the app's
-      // lifetime, so a restart is the only thing the user can actually try.
+      // Inside Even App the WebView answers the request itself: iOS shows no dialog
+      // and Settings has no per-app motion switch. On device (#84) it resolves
+      // 'denied' immediately, also after an Even App restart, so nothing on the
+      // user's side can change it.
       return {
         visible: true,
         message:
-          'モーションセンサーの利用が許可されませんでした。再試行しても変わらない場合は Even App を再起動してください' +
-          (detail ? `（詳細: ${detail}）` : ''),
+          (detail?.startsWith('resolved:denied')
+            ? '現在の Even App がモーションセンサーの利用を許可していないため、トンネル内の速度推定は使えません'
+            : 'モーションセンサーの利用が許可されませんでした') + (detail ? `（詳細: ${detail}）` : ''),
         buttonLabel: '再試行',
         buttonDisabled: requesting,
       };

@@ -42,7 +42,19 @@ describe('buildMotionBannerView', () => {
     // Issue #84: the Even App WebView decides itself; there is no per-app motion switch.
     const view = buildMotionBannerView('denied', 'idle');
     expect(view.message).not.toContain('端末の設定');
-    expect(view.message).toContain('Even App を再起動');
+  });
+
+  it('says Even App itself refuses when the WebView resolved denied without a prompt', () => {
+    // Confirmed on device (#84): denied without a dialog, unchanged after an Even App restart.
+    const view = buildMotionBannerView('denied', 'idle', 'resolved:denied');
+    expect(view.message).toContain('Even App がモーションセンサーの利用を許可していない');
+    expect(view.message).not.toContain('再起動');
+  });
+
+  it('keeps a generic denial for other outcomes', () => {
+    const view = buildMotionBannerView('denied', 'idle', 'rejected:NotAllowedError');
+    expect(view.message).toContain('許可されませんでした');
+    expect(view.message).not.toContain('Even App がモーションセンサーの利用を許可していない');
   });
 
   it('appends the raw outcome to the denial so testers can report it', () => {
