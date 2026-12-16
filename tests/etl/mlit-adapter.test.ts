@@ -124,6 +124,24 @@ describe('MlitRailwayAdapter', () => {
     });
   });
 
+  it('includes regional lines beyond the legacy bounds and distinguishes operators with the same line name', async () => {
+    const stations = [];
+    const sections = [];
+    for (const operator of ['東海旅客鉄道', '地域外鉄道']) {
+      const props = { N02_003: '中央線', N02_004: operator };
+      for (const [i, lat] of [36, 36.01].entries()) {
+        const station = stationFeature('駅' + i, String(i), 137, lat);
+        stations.push({ ...station, properties: { ...station.properties, ...props } });
+      }
+      const section = sectionFeature([[137, 36], [137, 36.01]]);
+      sections.push({ ...section, properties: { ...section.properties, ...props } });
+    }
+    const result = await loadFixture(stations, sections);
+    expect(result.lines.map(line => line.operatorName)).toEqual(['東海旅客鉄道']);
+    expect(result.stations.map(station => station.mlitStationCode).sort()).toEqual(['0', '1']);
+    expect(result.segments).toHaveLength(1);
+  });
+
   it('includes station-to-station geometry in the Osaka departure and reported Kyoto cells (#93)', async () => {
     const result = await loadFixture(
       [

@@ -1,3 +1,5 @@
+import { regionalLineKey, regionalLineKeys } from '../regional-lines';
+import { recoverSectionPaths } from '../n02-section-paths';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
@@ -105,7 +107,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
     const stationGeometryById = new Map<string, Array<[number, number]>>();
     for (const feature of stationFeatures) {
       const coordinates = this.lineCoordinates(feature);
-      if (!coordinates || !coordinates.some(([lat, lon]) => this.inCoverageArea(lat, lon))) continue;
+      if (!coordinates || !this.includesFeature(feature, coordinates)) continue;
       const key = this.lineKey(feature);
       if (!key) continue;
       const line = this.lineFromFeature(key, feature, provenance);
@@ -115,6 +117,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
       const station: Station = {
         id: `mlit-station-${this.hash(`${key}:${stationCode}`)}`,
         lineId: line.id,
+        mlitStationCode: feature.properties?.N02_005c != null ? stationCode : undefined,
         name: String(feature.properties?.N02_005 ?? '駅名不明'),
         sequence: 0,
         latitude: midpoint[0],
@@ -133,7 +136,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
     for (const feature of sections) {
       const coordinates = this.lineCoordinates(feature);
       if (!coordinates || coordinates.length < 2) continue;
-      if (!coordinates.some(([lat, lon]) => this.inCoverageArea(lat, lon))) continue;
+      if (!this.includesFeature(feature, coordinates)) continue;
       const key = this.lineKey(feature);
       if (!key) continue;
       lineByKey.set(key, lineByKey.get(key) ?? this.lineFromFeature(key, feature, provenance));
@@ -177,6 +180,16 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
         }
         rawSegmentsByLine.set(line.id, list);
       }
+      const segments = rawSegmentsByLine.get(line.id) ?? [];
+      const stationIds = new Map(candidates.map(station => [stationCodeById.get(station.id)!, station.id]));
+      for (const path of recoverSectionPaths(key, rawSections, stationIds, stationGeometryById)) {
+        const endpoints = [path.fromStationId, path.toStationId].sort().join(':');
+        const id = `mlit-segment-${this.hash(`${line.id}:${endpoints}`)}`;
+        if (!segments.some(segment => segment.id === id)) {
+          segments.push({ id, lineId: line.id, ...path, provenance: [provenance] });
+        }
+      }
+      rawSegmentsByLine.set(line.id, segments);
     }
 
     const lines: RailwayLine[] = [];
@@ -262,9 +275,22 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
       : null;
   }
 
+  private includesFeature(feature: GeoJsonFeature, coordinates: Array<[number, number]>): boolean {
+    const operator = feature.properties?.N02_004;
+    const line = feature.properties?.N02_003;
+    return (typeof operator === 'string' && typeof line === 'string' &&
+      regionalLineKeys.has(regionalLineKey(operator, line))) ||
+      coordinates.some(([lat, lon]) => this.inCoverageArea(lat, lon));
+  }
+
   private lineKey(feature: GeoJsonFeature): string | null {
     const name = feature.properties?.N02_003;
     const operator = feature.properties?.N02_004;
+    // 三岐朝明 is a junction, not a passenger station. Build the real passenger
+    // segment 近鉄富田–大矢知 across it using the adjoining 三岐線 geometry.
+    if (operator === '三岐鉄道' && name === '近鉄連絡線') {
+      return `${operator}\u0000三岐線`;
+    }
     return typeof name === 'string' && typeof operator === 'string' ? `${operator}\u0000${name}` : null;
   }
 
@@ -273,7 +299,7 @@ export class MlitRailwayAdapter implements RailwaySourceAdapter {
       id: `mlit-line-${this.hash(key)}`,
       operatorId: `mlit-operator-${this.hash(String(feature.properties?.N02_004 ?? 'unknown'))}`,
       operatorName: String(feature.properties?.N02_004 ?? '事業者不明'),
-      name: String(feature.properties?.N02_003 ?? '路線名不明'),
+      name: key === '三岐鉄道\u0000三岐線' ? '三岐線・近鉄連絡線' : String(feature.properties?.N02_003),
       provenance: [provenance],
     };
   }
