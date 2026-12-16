@@ -30,18 +30,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function segmentLengthMeters(segment: Record<string, unknown>): number {
-  if (typeof segment.lengthMeters === 'number' && Number.isFinite(segment.lengthMeters)) {
-    return segment.lengthMeters;
-  }
-  const coordinates = segment.coordinates as Array<[number, number]>;
+/** Slack for an end offset written against the exact polyline next to a rounded length. */
+const SECTION_LENGTH_TOLERANCE_METERS = 1;
+
+/**
+ * The length section offsets are checked against: the polyline's, because the GPS position is
+ * projected onto the coordinates, so a section past their end could never be reached by a fix.
+ * (lengthMeters is computed from the same coordinates by the ETL, but hand-written data can
+ * declare a different one.)
+ */
+function sectionReachMeters(segment: Record<string, unknown>): number {
+  const coordinates = segment.coordinates;
+  // A malformed polyline (possible in a row cached by an older app) has no reach at all.
+  if (!Array.isArray(coordinates) || coordinates.some((point) => !Array.isArray(point) || point.length < 2)) return 0;
   let meters = 0;
   for (let index = 1; index < coordinates.length; index++) {
-    const [fromLat, fromLon] = coordinates[index - 1];
-    const [toLat, toLon] = coordinates[index];
+    const [fromLat, fromLon] = coordinates[index - 1] as [number, number];
+    const [toLat, toLon] = coordinates[index] as [number, number];
     meters += haversineDistance(fromLat, fromLon, toLat, toLon);
   }
-  return meters;
+  return Number.isFinite(meters) ? meters + SECTION_LENGTH_TOLERANCE_METERS : 0;
 }
 
 /**
@@ -51,7 +59,7 @@ function segmentLengthMeters(segment: Record<string, unknown>): number {
  */
 function dropInvalidAlignmentSections(segment: Record<string, unknown>): void {
   if (segment.curveSections === undefined && segment.gradientSections === undefined) return;
-  const lengthMeters = segmentLengthMeters(segment);
+  const lengthMeters = sectionReachMeters(segment);
   if (segment.curveSections !== undefined) {
     const curves = validateCurveSections(segment.curveSections, lengthMeters);
     if (curves) segment.curveSections = curves;

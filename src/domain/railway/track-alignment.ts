@@ -6,6 +6,12 @@ import { AlignmentValueKind, CurveSection, GradientSection } from '../models/rai
  */
 export const MAX_ABS_GRADIENT_PERMILLE = 80;
 
+/**
+ * Quality gate for curve radii. The tightest curves on Japanese ordinary railways are a few
+ * tens of metres (tramways); a single-digit radius is a unit error, e.g. 0.4 km entered as metres.
+ */
+export const MIN_PLAUSIBLE_RADIUS_METERS = 10;
+
 const VALUE_KINDS: ReadonlySet<string> = new Set<AlignmentValueKind>([
   'authoritative',
   'curated',
@@ -34,8 +40,9 @@ function hasValidCommonFields(record: Record<string, unknown>, segmentLengthMete
   );
 }
 
-/** Sorts by start and returns null if any two sections overlap. */
-function sortedWithoutOverlap<T extends Range>(sections: T[]): T[] | null {
+/** Sorts by start and returns null if any two sections overlap or share an id. */
+function sortedWithoutOverlap<T extends Range & { id: string }>(sections: T[]): T[] | null {
+  if (new Set(sections.map((section) => section.id)).size !== sections.length) return null;
   const sorted = [...sections].sort((a, b) => a.startOffsetMeters - b.startOffsetMeters);
   for (let index = 1; index < sorted.length; index++) {
     if (sorted[index - 1].endOffsetMeters > sorted[index].startOffsetMeters) return null;
@@ -43,7 +50,7 @@ function sortedWithoutOverlap<T extends Range>(sections: T[]): T[] | null {
   return sorted;
 }
 
-function validateSections<T extends Range>(
+function validateSections<T extends Range & { id: string }>(
   sections: unknown,
   segmentLengthMeters: number,
   isValid: (record: Record<string, unknown>) => boolean
@@ -60,7 +67,7 @@ function validateSections<T extends Range>(
 /** Returns the sections sorted by start offset, or null if any of them breaks a rule. */
 export function validateCurveSections(sections: unknown, segmentLengthMeters: number): CurveSection[] | null {
   return validateSections<CurveSection>(sections, segmentLengthMeters, (record) =>
-    isFiniteNumber(record.minRadiusMeters) && record.minRadiusMeters > 0
+    isFiniteNumber(record.minRadiusMeters) && record.minRadiusMeters >= MIN_PLAUSIBLE_RADIUS_METERS
   );
 }
 
