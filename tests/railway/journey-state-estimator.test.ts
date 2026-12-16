@@ -955,15 +955,19 @@ describe('JourneyStateEstimator - direction confirmation', () => {
     expect(second.directionConfirmed).toBe(false);
   });
 
-  it('does not confirm from the repeated sample a render tick passes in', async () => {
+  it('keeps a confirmed DOWN on the repeated, heading-less sample a render tick passes in', async () => {
+    // SEG_1 runs NNE. Confirm DOWN from 110 m of movement SSW, then pass the same fix again:
+    // the bearing from a point to itself is 0° (north), which used to read as UP.
     const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
-    const fix = sampleWithHeading(null);
+    const first = { ...sampleWithHeading(null), latitude: 35.467, longitude: 139.3955 };
+    const second = { ...sampleWithHeading(null), latitude: 35.466, longitude: 139.395, timestampMs: 14000 };
 
-    await estimator.update(fix, MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
-    // Same object again: a bearing from a point to itself is 0°, not a heading.
-    const state = await estimator.update(fix, MATCH, DUMMY_SPEED_STATE, navState('UP'), SEG_1);
+    await estimator.update(first, MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+    const confirmed = await estimator.update(second, MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+    expect(confirmed).toMatchObject({ direction: 'DOWN', directionConfirmed: true });
 
-    expect(state.directionConfirmed).toBe(false);
+    const repeated = await estimator.update(second, MATCH, DUMMY_SPEED_STATE, navState('DOWN'), SEG_1);
+    expect(repeated).toMatchObject({ direction: 'DOWN', directionConfirmed: true });
   });
 
   it('ignores a non-finite or out-of-range GPS heading', async () => {

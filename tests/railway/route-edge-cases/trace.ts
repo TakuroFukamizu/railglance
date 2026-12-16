@@ -40,6 +40,8 @@ export type TracePoint = {
   phase: 'initial-dwell' | 'run' | 'dwell';
   /** Seconds since the current run started moving (dwell ticks keep counting). */
   secondsIntoRun: number;
+  /** Where the train really is (before GPS noise) and its travel bearing; null bearing when standing. */
+  truth?: { point: LatLon; bearing: number | null; speedMps: number };
 };
 
 /** Wall clock a trace starts at, whether or not its first run emits any fix. */
@@ -241,6 +243,7 @@ export function generateTrace(
           runIndex,
           phase,
           secondsIntoRun: secondsIntoRun + i,
+          truth: { point: at, bearing: null, speedMps: 0 },
         });
       }
       timestampMs += 1_000;
@@ -292,6 +295,7 @@ export function generateTrace(
           runIndex,
           phase: 'run',
           secondsIntoRun,
+          truth: { point, bearing, speedMps: speed },
         });
       }
       timestampMs += 1_000;

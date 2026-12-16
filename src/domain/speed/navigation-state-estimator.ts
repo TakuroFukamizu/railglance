@@ -2,6 +2,7 @@ import { TrackingConfig } from '../../config/tracking-config';
 import { LocationSample, TrackNavigationState } from '../models/location';
 import { RouteMatch, TrackSegment, shouldDisplaySelectedRoute } from '../models/railway';
 import { RoutePositionProjector } from '../railway/route-position-projector';
+import { haversineDistance } from '../geo/distance';
 
 export interface GpsObservation {
   sample: LocationSample;
@@ -76,6 +77,8 @@ export class NavigationStateEstimator {
     this.navState.lastPositionFixAccuracyMeters = null;
     this.navState.lastPositionFixOffTrackMeters = null;
     this.navState.lastPositionFixSpeedMps = null;
+    this.navState.lastPositionFixAtSegmentEnd = false;
+    this.navState.predictedGapMeters = 0;
   }
 
   /**
@@ -184,6 +187,13 @@ export class NavigationStateEstimator {
         console.log(
           `[DR Segment Crossing] Transitioning from ${segment.id} -> ${adjacent.id} at offset ${this.navState.trackPositionMeters}m`
         );
+        // Where adjacent does not start where this segment ends, the position jumps a hole.
+        const leaving = movingDown ? segment.coordinates[0] : segment.coordinates[segment.coordinates.length - 1];
+        const entering = movingDown ? adjacent.coordinates[adjacent.coordinates.length - 1] : adjacent.coordinates[0];
+        if (leaving && entering) {
+          this.navState.predictedGapMeters =
+            (this.navState.predictedGapMeters ?? 0) + haversineDistance(leaving[0], leaving[1], entering[0], entering[1]);
+        }
         this.currentSegment = adjacent;
         this.navState.segmentId = adjacent.id;
         this.navState.routeId = adjacent.routeId ?? this.navState.routeId;
@@ -256,6 +266,8 @@ export class NavigationStateEstimator {
       this.navState.lastPositionFixAccuracyMeters = sample.accuracyMeters;
       this.navState.lastPositionFixOffTrackMeters = proj.distanceToPolylineMeters;
       this.navState.lastPositionFixSpeedMps = sample.speedMps;
+      this.navState.lastPositionFixAtSegmentEnd = proj.atEndVertex;
+      this.navState.predictedGapMeters = 0;
     }
 
     // Velocity & Acceleration derivation from GPS

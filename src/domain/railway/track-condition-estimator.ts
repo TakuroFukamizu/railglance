@@ -78,10 +78,15 @@ export class TrackConditionEstimator {
 
     const offTrack = navState.lastPositionFixOffTrackMeters;
     const accuracy = navState.lastPositionFixAccuracyMeters;
+    const offTrackMin = this.config.offTrackMinMeters;
     if (
       offTrack === null || offTrack === undefined || accuracy === null || accuracy === undefined ||
-      // Past a segment end the projection pins to the end vertex while the train is elsewhere.
-      offTrack > Math.max(accuracy, this.config.offTrackMinMeters)
+      offTrack > Math.max(accuracy, offTrackMin) ||
+      // Pinned to an end vertex and clear of the track: past the end, whatever the accuracy
+      // allows - every such fix projects to the same position, so it is not observed at all.
+      (navState.lastPositionFixAtSegmentEnd === true && offTrack > offTrackMin) ||
+      // Prediction crossed into a segment that does not start where the last one ended.
+      (navState.predictedGapMeters ?? 0) > offTrackMin
     ) {
       this.reset();
       return EMPTY_TRACK_CONDITION;

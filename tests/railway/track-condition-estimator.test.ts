@@ -71,6 +71,8 @@ type Options = {
   fixAgeMs?: number;
   fixAccuracyMeters?: number;
   fixOffTrackMeters?: number;
+  fixAtSegmentEnd?: boolean;
+  predictedGapMeters?: number;
   velocityMps?: number;
 };
 
@@ -91,6 +93,8 @@ const navState = (options: Options): TrackNavigationState => ({
   lastPositionFixAccuracyMeters: options.fixAccuracyMeters ?? 8,
   lastPositionFixOffTrackMeters: options.fixOffTrackMeters ?? 3,
   lastPositionFixSpeedMps: options.velocityMps ?? 20,
+  lastPositionFixAtSegmentEnd: options.fixAtSegmentEnd ?? false,
+  predictedGapMeters: options.predictedGapMeters ?? 0,
 });
 
 const journey = (options: Options): JourneyState => ({
@@ -357,6 +361,21 @@ describe('TrackConditionEstimator', () => {
     const estimator = new TrackConditionEstimator();
     run(estimator, segment(), 0, { trackPositionMeters: 1790 });
     expect(run(estimator, segment(), 1000, { trackPositionMeters: 1805, fixOffTrackMeters: 120 }).curveRadiusMeters).toBeNull();
+  });
+
+  it('shows nothing from an inaccurate fix pinned to a segment end, even within its accuracy', () => {
+    // 82 m accuracy, 74 m off, projected onto the end vertex: the train is most likely past the end.
+    const state = run(new TrackConditionEstimator(), segment(), 0, {
+      fixAccuracyMeters: 82, fixOffTrackMeters: 74, fixAtSegmentEnd: true,
+    });
+    expect(state.gradientPermille).toBeNull();
+    expect(state.curveRadiusMeters).toBeNull();
+  });
+
+  it('shows nothing after predicting across a hole in the track data', () => {
+    const state = run(new TrackConditionEstimator(), segment(), 0, { fixAgeMs: 2_000, predictedGapMeters: 228 });
+    expect(state.gradientPermille).toBeNull();
+    expect(state.curveRadiusMeters).toBeNull();
   });
 
   it('shows nothing from a fix too inaccurate for the section', () => {

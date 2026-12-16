@@ -156,4 +156,33 @@ describe('NavigationStateEstimator - route position observation age', () => {
     // The render tick's prediction must not put it back to gps-locked.
     expect(estimator.predict(5100).mode).toBe('gps-degraded');
   });
+
+  it('flags a fix whose projection is pinned to a segment end vertex', () => {
+    const estimator = new NavigationStateEstimator(DEFAULT_TRACKING_CONFIG);
+    // 100 m north of the segment's north end: the projection pins to that end vertex.
+    const beyond = estimator.updateWithGps({ sample: fix(1000, 35.0109), match });
+    expect(beyond.lastPositionFixAtSegmentEnd).toBe(true);
+
+    const inside = estimator.updateWithGps({ sample: fix(2000, 35.005), match });
+    expect(inside.lastPositionFixAtSegmentEnd).toBe(false);
+  });
+
+  it('records the gap it predicted across when the next segment does not start where this one ends', () => {
+    const gapped = {
+      ...segment, id: 'seg-gapped', startOffsetMeters: 1112, previousSegmentIds: ['seg-n'], nextSegmentIds: [],
+      // Starts ~200 m east of seg-n's north end (a hole in the track data).
+      coordinates: [[35.01, 139.0022], [35.02, 139.0022]] as Array<[number, number]>,
+    };
+    const first = { ...segment, nextSegmentIds: ['seg-gapped'], previousSegmentIds: [] };
+    const estimator = new NavigationStateEstimator(DEFAULT_TRACKING_CONFIG);
+    estimator.updateWithGps({ sample: fix(1000, 35.0098), match: { ...match, selectedSegment: first } });
+    estimator.setDirection('UP');
+
+    const state = estimator.predict(4000, [first, gapped]);
+    expect(state.segmentId).toBe('seg-gapped');
+    expect(state.predictedGapMeters).toBeGreaterThan(150);
+
+    const refixed = estimator.updateWithGps({ sample: fix(5000, 35.011, 139.0022), match: { ...match, selectedSegment: gapped } });
+    expect(refixed.predictedGapMeters).toBe(0);
+  });
 });

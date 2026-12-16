@@ -6,6 +6,8 @@ export type RouteProjectionResult = {
   trackPositionMeters: number;
   distanceToPolylineMeters: number;
   projectedPoint: [number, number];
+  /** The closest point is the first or last vertex: the fix may lie past that end of the segment. */
+  atEndVertex: boolean;
 };
 
 export class RoutePositionProjector {
@@ -26,6 +28,7 @@ export class RoutePositionProjector {
         trackPositionMeters: startOffset,
         distanceToPolylineMeters: haversineDistance(lat, lon, coords[0][0], coords[0][1]),
         projectedPoint: coords[0] || [lat, lon],
+        atEndVertex: true,
       };
     }
 
@@ -33,6 +36,7 @@ export class RoutePositionProjector {
     let bestProjectedPoint: [number, number] = coords[0];
     let distanceAlongSeg = 0;
     let currentSegAccumulator = 0;
+    let atEndVertex = false;
 
     for (let i = 0; i < coords.length - 1; i++) {
       const a = coords[i];
@@ -44,6 +48,7 @@ export class RoutePositionProjector {
         minDistance = res.distanceMeters;
         bestProjectedPoint = res.projectedPoint;
         distanceAlongSeg = currentSegAccumulator + subLen * res.fraction;
+        atEndVertex = (i === 0 && res.fraction <= 0) || (i === coords.length - 2 && res.fraction >= 1);
       }
       currentSegAccumulator += subLen;
     }
@@ -53,6 +58,7 @@ export class RoutePositionProjector {
       trackPositionMeters: Math.round(startOffset + distanceAlongSeg),
       distanceToPolylineMeters: Math.round(minDistance),
       projectedPoint: bestProjectedPoint,
+      atEndVertex,
     };
   }
 
