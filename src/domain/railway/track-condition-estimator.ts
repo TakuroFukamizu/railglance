@@ -16,13 +16,22 @@ type DisplayableSection = {
   id: string;
   valueKind: AlignmentValueKind;
   confidence: number;
+  startOffsetMeters: number;
+  endOffsetMeters: number;
 };
+
+type PositionQuality = { routeConfidence: number; errorMeters: number };
 
 /**
  * Keyed by line, not segment: a section id follows one curve or gradient across segment
  * boundaries (design doc 5), and the values are always re-read from the current segment.
  */
 type HeldSection = { lineId: string; sectionId: string; sinceMs: number };
+
+/** The radius as the HUD shows it; thresholds compare this, not the raw value. */
+function roundRadius(meters: number): number {
+  return Math.round(meters / 10) * 10;
+}
 
 /** Phase A shows exact or verified hand-entered values only; estimates stay off the HUD. */
 const DISPLAYABLE_KINDS: ReadonlySet<AlignmentValueKind> = new Set(['authoritative', 'curated']);
@@ -31,11 +40,13 @@ const DISPLAYABLE_KINDS: ReadonlySet<AlignmentValueKind> = new Set(['authoritati
  * Picks the curve and gradient section under the current track position and decides
  * whether to show them (docs/CURVE_RADIUS_AND_GRADIENT_DESIGN.md 7, 7.2).
  *
- * Hysteresis: a section starts showing at enterConfidence and stays at keepConfidence.
- * While the position stays in the same section it is shown for at least minimumDisplayMs,
- * and it stays shown up to sectionExitMarginMeters past its ends so GPS jitter does not
- * make it blink. Leaving it by more than that, moving to a segment without it, losing or
- * switching the route, being away from a manual lock or going 'lost' clears it at once.
+ * A section starts showing when the route and the section are trusted (enterConfidence) and
+ * the predicted position error is small against the section's length, and stays while they
+ * remain at the looser keep limits - also through a GPS gap, as long as the error stays small.
+ * It is shown for at least minimumDisplayMs, and up to sectionExitMarginMeters past its ends
+ * when no other section lies under the position, so GPS jitter does not make it blink.
+ * Leaving it by more, moving to a segment without it, losing or switching the route, a fix
+ * off the polyline, being away from a manual lock or going 'lost' clears it at once.
  */
 export class TrackConditionEstimator {
   private heldCurve: HeldSection | null = null;
@@ -65,22 +76,37 @@ export class TrackConditionEstimator {
       return EMPTY_TRACK_CONDITION;
     }
 
+    const offTrack = navState.lastPositionFixOffTrackMeters;
+    const accuracy = navState.lastPositionFixAccuracyMeters;
+    if (
+      offTrack === null || offTrack === undefined || accuracy === null || accuracy === undefined ||
+      // Past a segment end the projection pins to the end vertex while the train is elsewhere.
+      offTrack > Math.max(accuracy, this.config.offTrackMinMeters)
+    ) {
+      this.reset();
+      return EMPTY_TRACK_CONDITION;
+    }
+
     const lineId = segment.lineId;
     const localOffsetMeters = trackPositionMeters - (segment.startOffsetMeters ?? 0);
-    const positionConfidence = Math.min(journey.confidence, navState.confidence);
+    const quality: PositionQuality = {
+      routeConfidence: journey.confidence,
+      errorMeters: this.positionErrorMeters(navState, nowMs),
+    };
 
     const curveCandidate = this.sectionAt(segment.curveSections, this.heldCurve, lineId, localOffsetMeters);
-    const curve = curveCandidate && curveCandidate.minRadiusMeters <= this.curveMaxRadiusMeters(lineId)
+    const curve = curveCandidate &&
+      roundRadius(curveCandidate.minRadiusMeters) <= this.curveMaxRadiusMeters(lineId)
       ? curveCandidate
       : null;
-    const shownCurve = this.hold('curve', curve, lineId, positionConfidence, nowMs);
+    const shownCurve = this.hold('curve', curve, lineId, quality, nowMs);
 
     const gradientCandidate = this.sectionAt(segment.gradientSections, this.heldGradient, lineId, localOffsetMeters);
     const gradient = gradientCandidate &&
-      Math.abs(gradientCandidate.gradientPermilleForward) >= this.gradientMinAbsPermille(lineId)
+      Math.round(Math.abs(gradientCandidate.gradientPermilleForward)) >= this.gradientMinAbsPermille(lineId)
       ? gradientCandidate
       : null;
-    const shownGradient = this.hold('gradient', gradient, lineId, positionConfidence, nowMs);
+    const shownGradient = this.hold('gradient', gradient, lineId, quality, nowMs);
 
     const directionKnown = journey.directionConfirmed === true &&
       (isUpDirection(journey.direction) || isDownDirection(journey.direction));
@@ -94,14 +120,14 @@ export class TrackConditionEstimator {
     }
 
     return {
-      curveRadiusMeters: shownCurve ? Math.round(shownCurve.minRadiusMeters / 10) * 10 : null,
+      curveRadiusMeters: shownCurve ? roundRadius(shownCurve.minRadiusMeters) : null,
       curveSectionId: shownCurve?.id ?? null,
       gradientPermille,
       gradientDirectionKnown: shownGradient !== null && directionKnown,
       gradientSectionId: shownGradient?.id ?? null,
       curveValueKind: shownCurve?.valueKind ?? null,
       gradientValueKind: shownGradient?.valueKind ?? null,
-      confidence: positionConfidence,
+      confidence: quality.routeConfidence,
     };
   }
 
@@ -111,32 +137,41 @@ export class TrackConditionEstimator {
   }
 
   /**
-   * The section under the position, or - while one is shown - that same section when the
-   * position is within sectionExitMarginMeters of it, so jitter at its ends is ignored.
+   * The section under the position. When none lies there and one is shown, that same section
+   * while the position is within sectionExitMarginMeters of it, so jitter at its ends is
+   * ignored - but never over a different section the train has actually entered.
    */
-  private sectionAt<T extends DisplayableSection & { startOffsetMeters: number; endOffsetMeters: number }>(
+  private sectionAt<T extends DisplayableSection>(
     sections: readonly T[] | undefined,
     held: HeldSection | null,
     lineId: string,
     offsetMeters: number
   ): T | null {
-    if (held && held.lineId === lineId) {
-      const margin = this.config.sectionExitMarginMeters;
-      const kept = sections?.find((section) =>
-        section.id === held.sectionId &&
-        offsetMeters >= section.startOffsetMeters - margin &&
-        offsetMeters < section.endOffsetMeters + margin
-      );
-      if (kept) return kept;
-    }
-    return findSectionAt(sections, offsetMeters);
+    const under = findSectionAt(sections, offsetMeters);
+    if (under || !held || held.lineId !== lineId) return under;
+    const margin = this.config.sectionExitMarginMeters;
+    return sections?.find((section) =>
+      section.id === held.sectionId &&
+      offsetMeters >= section.startOffsetMeters - margin &&
+      offsetMeters < section.endOffsetMeters + margin
+    ) ?? null;
+  }
+
+  /** Accuracy of the last fix that placed the train, grown by how far it may have drifted since. */
+  private positionErrorMeters(navState: TrackNavigationState, nowMs: number): number {
+    const fixMs = navState.lastPositionFixTimestampMs;
+    const accuracy = navState.lastPositionFixAccuracyMeters;
+    if (fixMs === null || fixMs === undefined || accuracy === null || accuracy === undefined) return Infinity;
+    const ageSec = Math.max(0, nowMs - fixMs) / 1000;
+    const speed = Math.max(navState.lastPositionFixSpeedMps ?? 0, navState.velocityMps);
+    return accuracy + ageSec * (this.config.positionErrorBaseRateMps + this.config.positionErrorSpeedRatio * speed);
   }
 
   private hold<T extends DisplayableSection>(
     kind: 'curve' | 'gradient',
     section: T | null,
     lineId: string,
-    positionConfidence: number,
+    quality: PositionQuality,
     nowMs: number
   ): T | null {
     const held = kind === 'curve' ? this.heldCurve : this.heldGradient;
@@ -144,12 +179,22 @@ export class TrackConditionEstimator {
     let shown: T | null = null;
 
     if (section && DISPLAYABLE_KINDS.has(section.valueKind)) {
-      const confidence = Math.min(positionConfidence, section.confidence);
+      const confidence = Math.min(quality.routeConfidence, section.confidence);
+      const lengthMeters = section.endOffsetMeters - section.startOffsetMeters;
+      const errorFits = (ratio: number) =>
+        quality.errorMeters <= Math.min(this.config.maxPositionErrorMeters, ratio * lengthMeters);
       const isHeld = held !== null && held.lineId === lineId && held.sectionId === section.id;
-      if (isHeld && (confidence >= this.config.keepConfidence || nowMs - held.sinceMs < this.config.minimumDisplayMs)) {
+      const positionKept = errorFits(this.config.keepMaxErrorToSectionRatio);
+      const enters = confidence >= this.config.enterConfidence && errorFits(this.config.enterMaxErrorToSectionRatio);
+      // The minimum display time bridges a dip in confidence, not a position that can no
+      // longer place the train in the section (e.g. a 600 m-accuracy fix).
+      if (
+        isHeld && positionKept &&
+        (confidence >= this.config.keepConfidence || nowMs - held.sinceMs < this.config.minimumDisplayMs)
+      ) {
         next = held;
         shown = section;
-      } else if (!isHeld && confidence >= this.config.enterConfidence) {
+      } else if (!isHeld && enters) {
         next = { lineId, sectionId: section.id, sinceMs: nowMs };
         shown = section;
       }

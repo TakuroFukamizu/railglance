@@ -115,25 +115,25 @@ describe('AppController track condition', () => {
     expect(render.mock.calls.at(-1)?.[0].segment.trackGeometryText).toBe('降25‰');
   });
 
-  it('keeps the track geometry while only the speed is unknown', async () => {
-    // Design doc 7.2: SPEED_UNKNOWN must not hide geometry while the track position lives.
-    const config = { ...DEFAULT_TRACKING_CONFIG, coastingMaxMs: 1_000 };
+  it('keeps the track geometry while only the speed is unknown, at the default config', async () => {
+    // Design doc 7.2: SPEED_UNKNOWN (no fix for coastingMaxMs = 45 s) must not hide geometry
+    // while the predicted position error is still small against the 1112 m section.
     const render = vi.fn<(model: HudViewModel) => Promise<void>>().mockResolvedValue(undefined);
     const controller = new AppController(
       { start: vi.fn(), stop: vi.fn() },
       { match: vi.fn().mockResolvedValue(match), reset: vi.fn() } as any,
-      new JourneyStateEstimator(repository, config),
+      new JourneyStateEstimator(repository, DEFAULT_TRACKING_CONFIG),
       repository,
       { connect: async () => true, render, clear: vi.fn(), getLastImageResult: () => 'none' },
       new EstimationLogger(),
-      config
+      DEFAULT_TRACKING_CONFIG
     );
 
     await controller.onLocationUpdate(sample(1_000));
     await controller.onLocationUpdate(sample(2_000));
     const now = vi.spyOn(Date, 'now').mockReturnValue(2_200);
     await (controller as any).onRenderTick();
-    now.mockReturnValue(3_500);
+    now.mockReturnValue(2_000 + DEFAULT_TRACKING_CONFIG.coastingMaxMs + 1_000);
     await (controller as any).onRenderTick();
 
     const model = render.mock.calls.at(-1)?.[0];

@@ -66,6 +66,12 @@ type Options = {
   navSegmentId?: string | null;
   journeyLineId?: string;
   manualLockAway?: boolean;
+  navConfidence?: number;
+  /** Age of the last fix that placed the train on the route; defaults to a fresh fix. */
+  fixAgeMs?: number;
+  fixAccuracyMeters?: number;
+  fixOffTrackMeters?: number;
+  velocityMps?: number;
 };
 
 const navState = (options: Options): TrackNavigationState => ({
@@ -74,13 +80,17 @@ const navState = (options: Options): TrackNavigationState => ({
   segmentId: options.navSegmentId === undefined ? 'seg-a' : options.navSegmentId,
   direction: options.direction ?? 'UP',
   trackPositionMeters: options.trackPositionMeters === undefined ? 1600 : options.trackPositionMeters,
-  velocityMps: 20,
+  velocityMps: options.velocityMps ?? 20,
   accelerationMps2: 0,
   accelerationBiasMps2: 0,
   lastObservationTimestampMs: 0,
   lastPredictionTimestampMs: 0,
   mode: options.mode ?? 'gps-locked',
-  confidence: 0.95,
+  confidence: options.navConfidence ?? 0.95,
+  lastPositionFixTimestampMs: options.fixAgeMs === undefined ? 0 : -options.fixAgeMs,
+  lastPositionFixAccuracyMeters: options.fixAccuracyMeters ?? 8,
+  lastPositionFixOffTrackMeters: options.fixOffTrackMeters ?? 3,
+  lastPositionFixSpeedMps: options.velocityMps ?? 20,
 });
 
 const journey = (options: Options): JourneyState => ({
@@ -105,7 +115,10 @@ const run = (
   options: Options = {}
 ) => estimator.update({
   segment: seg,
-  navState: navState({ ...options, navSegmentId: options.navSegmentId === undefined ? seg?.id ?? null : options.navSegmentId }),
+  navState: {
+    ...navState({ ...options, navSegmentId: options.navSegmentId === undefined ? seg?.id ?? null : options.navSegmentId }),
+    lastPositionFixTimestampMs: nowMs - (options.fixAgeMs ?? 0),
+  },
   journey: journey(options),
   nowMs,
 });
@@ -191,21 +204,22 @@ describe('TrackConditionEstimator', () => {
     const estimator = new TrackConditionEstimator();
     const seg = segment();
 
-    expect(run(estimator, seg, 0, { journeyConfidence: 0.75 }).curveRadiusMeters).toBeNull();
-    expect(run(estimator, seg, 1000, { journeyConfidence: 0.85 }).curveRadiusMeters).toBe(400);
-    expect(run(estimator, seg, 4500, { journeyConfidence: 0.65 }).curveRadiusMeters).toBe(400);
-    expect(run(estimator, seg, 5000, { journeyConfidence: 0.55 }).curveRadiusMeters).toBeNull();
+    expect(run(estimator, seg, 0, { journeyConfidence: 0.7 }).curveRadiusMeters).toBeNull();
+    expect(run(estimator, seg, 1000, { journeyConfidence: 0.75 }).curveRadiusMeters).toBe(400);
+    expect(run(estimator, seg, 4500, { journeyConfidence: 0.55 }).curveRadiusMeters).toBe(400);
+    expect(run(estimator, seg, 5000, { journeyConfidence: 0.5 }).curveRadiusMeters).toBeNull();
     // Once dropped, it needs enterConfidence again.
     expect(run(estimator, seg, 5500, { journeyConfidence: 0.65 }).curveRadiusMeters).toBeNull();
   });
 
   it('keeps showing within the minimum display time even below keepConfidence', () => {
+    // Route confidence only falls below 0.6 while still TRACKING during dead reckoning.
     const estimator = new TrackConditionEstimator();
     const seg = segment();
 
     run(estimator, seg, 0);
-    expect(run(estimator, seg, 1000, { journeyConfidence: 0.5 }).curveRadiusMeters).toBe(400);
-    expect(run(estimator, seg, 3000, { journeyConfidence: 0.5 }).curveRadiusMeters).toBeNull();
+    expect(run(estimator, seg, 1000, { journeyConfidence: 0.5, mode: 'dead-reckoning' }).curveRadiusMeters).toBe(400);
+    expect(run(estimator, seg, 3000, { journeyConfidence: 0.5, mode: 'dead-reckoning' }).curveRadiusMeters).toBeNull();
   });
 
   it('clears immediately on lost even within the minimum display time', () => {
@@ -314,9 +328,10 @@ describe('TrackConditionEstimator', () => {
       curveSections: [curve({ minRadiusMeters: 600 })],
       gradientSections: [gradient({ gradientPermilleForward: 20 })],
     });
+    // Past the threshold once rounded as shown: 606 m reads R610m, 19.4‰ reads 19‰.
     const past = segment({
-      curveSections: [curve({ minRadiusMeters: 601 })],
-      gradientSections: [gradient({ gradientPermilleForward: 19.9 })],
+      curveSections: [curve({ minRadiusMeters: 606 })],
+      gradientSections: [gradient({ gradientPermilleForward: 19.4 })],
     });
 
     const shown = run(new TrackConditionEstimator(), at, 0);
@@ -325,6 +340,70 @@ describe('TrackConditionEstimator', () => {
     const hidden = run(new TrackConditionEstimator(), past, 0);
     expect(hidden.curveRadiusMeters).toBeNull();
     expect(hidden.gradientPermille).toBeNull();
+  });
+
+  it('starts showing at the lowered enter confidence of 0.75', () => {
+    expect(run(new TrackConditionEstimator(), segment(), 0, { journeyConfidence: 0.75 }).curveRadiusMeters).toBe(400);
+  });
+
+  it('shows nothing when the fix that placed the train was far off the polyline', () => {
+    // E.g. 300 m past the segment end: the projection pins to the end vertex.
+    const state = run(new TrackConditionEstimator(), segment(), 0, { fixOffTrackMeters: 300 });
+    expect(state.curveRadiusMeters).toBeNull();
+    expect(state.gradientPermille).toBeNull();
+  });
+
+  it('drops a shown section once the fix leaves the polyline, margin or not', () => {
+    const estimator = new TrackConditionEstimator();
+    run(estimator, segment(), 0, { trackPositionMeters: 1790 });
+    expect(run(estimator, segment(), 1000, { trackPositionMeters: 1805, fixOffTrackMeters: 120 }).curveRadiusMeters).toBeNull();
+  });
+
+  it('shows nothing from a fix too inaccurate for the section', () => {
+    expect(run(new TrackConditionEstimator(), segment(), 0, { fixAccuracyMeters: 400 }).curveRadiusMeters).toBeNull();
+  });
+
+  it('keeps a section through a GPS gap while the predicted error stays small against it', () => {
+    // 11.5 s after the last fix at 20 m/s: about 37 m of error in a 600 m curve. The old
+    // nav-confidence rule dropped it here (0.598 < 0.6).
+    const estimator = new TrackConditionEstimator();
+    run(estimator, segment(), 0);
+    const state = run(estimator, segment(), 11_500, { mode: 'dead-reckoning', navConfidence: 0.598, fixAgeMs: 11_500 });
+    expect(state.curveRadiusMeters).toBe(400);
+  });
+
+  it('starts a long section during dead reckoning when the error is small against it', () => {
+    // 6 s gap at 20 m/s: ~23 m of error against the 1000 m gradient section.
+    const state = run(new TrackConditionEstimator(), segment(), 0, { mode: 'dead-reckoning', navConfidence: 0.7, fixAgeMs: 6_000 });
+    expect(state.gradientPermille).toBe(25);
+  });
+
+  it('does not start a section shorter than four times the predicted error', () => {
+    // 60 s at 25 m/s: ~190 m of error; the 600 m curve needs <= 150 m to start, the 1000 m gradient <= 200 m.
+    const state = run(new TrackConditionEstimator(), segment(), 0, {
+      mode: 'dead-reckoning-low-confidence', navConfidence: 0.2, fixAgeMs: 60_000, velocityMps: 25,
+    });
+    expect(state.curveRadiusMeters).toBeNull();
+    expect(state.gradientPermille).toBe(25);
+  });
+
+  it('lets the section under the position win over a held neighbour inside the margin', () => {
+    const steps = segment({
+      gradientSections: [gradient(), gradient({ id: 'grade-2', startOffsetMeters: 1500, endOffsetMeters: 1600, gradientPermilleForward: -30 })],
+    });
+    const estimator = new TrackConditionEstimator();
+    run(estimator, steps, 0, { trackPositionMeters: 2490 });
+    expect(run(estimator, steps, 1000, { trackPositionMeters: 2505 }).gradientPermille).toBe(-30);
+  });
+
+  it('compares the rounded value with the threshold, as shown', () => {
+    const near = segment({
+      curveSections: [curve({ minRadiusMeters: 604 })],
+      gradientSections: [gradient({ gradientPermilleForward: 19.5 })],
+    });
+    const state = run(new TrackConditionEstimator(), near, 0);
+    expect(state.curveRadiusMeters).toBe(600);
+    expect(state.gradientPermille).toBe(20);
   });
 
   it('treats endOffsetMeters as exclusive', () => {
