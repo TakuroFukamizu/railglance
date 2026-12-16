@@ -42,6 +42,23 @@ export type TrackNavigationState = {
 
   mode: NavigationMode;
   confidence: number;
+
+  /**
+   * The last fix that placed the train on the route (map-matched and projected), as opposed
+   * to lastObservationTimestampMs, which any fix refreshes. Everything since is prediction.
+   */
+  lastPositionFixTimestampMs?: number | null;
+  lastPositionFixAccuracyMeters?: number | null;
+  /** Distance from that fix to the polyline; large when it was past a segment end. */
+  lastPositionFixOffTrackMeters?: number | null;
+  lastPositionFixSpeedMps?: number | null;
+  /** That fix projected onto the segment's first or last vertex: it may have been past the end. */
+  lastPositionFixAtSegmentEnd?: boolean;
+  /**
+   * Distance between segment ends that prediction jumped across since that fix, where the
+   * next segment does not start where the previous one ended (a hole in the track data).
+   */
+  predictedGapMeters?: number;
 };
 
 export type SpeedEstimate = {

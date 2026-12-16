@@ -99,6 +99,7 @@ function estimationEntry(): EstimationLogEntry {
         nextStationName: 'B',
         progressRatio: 0.5,
         distanceToNextText: '1km',
+        trackGeometryText: '',
       },
       footer: { leftInfo: '', statusRight: 'GPS' },
       statusMode: 'GPS',

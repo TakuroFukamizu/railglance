@@ -3,7 +3,9 @@ import { LocationSample, FullSpeedState, TrackNavigationState } from '../models/
 import { JourneyState, RailwayLine, RouteMatch, Station, TrackSegment, TravelDirection, shouldDisplaySelectedRoute } from '../models/railway';
 import { calculateBearing, calculateHeadingDifference } from '../geo/heading';
 import { haversineDistance } from '../geo/distance';
+import { findClosestPointOnPolyline } from '../geo/polyline';
 import { RailwayDataRepository } from './repository';
+import { RoutePositionProjector } from './route-position-projector';
 
 const DEFAULT_SEGMENT_LENGTH_METERS = 2000;
 
@@ -16,6 +18,29 @@ type SegmentProgress = {
  * DOWN側の別名(DIRECTION_B)も含めて「下り方向かどうか」を判定する。
  * 駅の割り当て・距離計算・方向名がすべて同じ判定を使うようにするためのヘルパー。
  */
+/** Below this speed a GPS-reported course is noise (stopped or creeping). */
+const MIN_HEADING_SPEED_MPS = 3;
+/**
+ * Movement along the track from the anchor fix that counts as a direction, on top of both
+ * fixes' accuracy. Measured along the route, so it works at any speed and on any curve.
+ */
+const MIN_DIRECTION_DISPLACEMENT_METERS = 20;
+/** An anchor older than this is replaced instead of compared against. */
+const DIRECTION_ANCHOR_MAX_AGE_MS = 30_000;
+/** A fix this far off the polyline (beyond its accuracy) is not on the modelled track. */
+const MIN_OFF_TRACK_METERS = 30;
+
+type DirectionAnchor = {
+  routeKey: string;
+  trackPositionMeters: number;
+  accuracyMeters: number;
+  timestampMs: number;
+};
+
+function isValidHeading(heading: number | null | undefined): heading is number {
+  return heading !== null && heading !== undefined && Number.isFinite(heading) && heading >= 0 && heading < 360;
+}
+
 export function isDownDirection(direction: TravelDirection): boolean {
   return direction === 'DOWN' || direction === 'DIRECTION_B';
 }
@@ -103,6 +128,10 @@ export function resolveDirectionName(
 export class JourneyStateEstimator {
   private lastSample: LocationSample | null = null;
   private lastConfirmedDirection: TravelDirection = 'UNKNOWN';
+  private headingDirection: TravelDirection = 'UNKNOWN';
+  private headingRouteKey: string | null = null;
+  private directionAnchor: DirectionAnchor | null = null;
+  private readonly projector = new RoutePositionProjector();
   private cachedLine: RailwayLine | null = null;
   private lastMatchTimestampMs: number | null = null;
 
@@ -142,9 +171,11 @@ export class JourneyStateEstimator {
 
     if (!displayableMatch && !isDrActive && (navState?.mode === 'lost' || isGraceExpired)) {
       this.cachedLine = null;
+      this.clearDirectionEvidence();
       return {
         line: null,
         direction: 'UNKNOWN',
+        directionConfirmed: false,
         directionName: null,
         previousStation: null,
         nextStation: null,
@@ -164,6 +195,7 @@ export class JourneyStateEstimator {
       return {
         line: null,
         direction: 'UNKNOWN',
+        directionConfirmed: false,
         directionName: null,
         previousStation: null,
         nextStation: null,
@@ -190,6 +222,7 @@ export class JourneyStateEstimator {
       return {
         line: null,
         direction: 'UNKNOWN',
+        directionConfirmed: false,
         directionName: null,
         previousStation: null,
         nextStation: null,
@@ -203,38 +236,11 @@ export class JourneyStateEstimator {
       };
     }
 
-    let direction: TravelDirection = 'UNKNOWN';
-    if (displayableMatch && sample) {
-      const heading = sample.headingDegrees ?? (this.lastSample
-        ? calculateBearing(
-            this.lastSample.latitude,
-            this.lastSample.longitude,
-            sample.latitude,
-            sample.longitude
-          )
-        : null);
-
-      if (heading !== null) {
-        const coords = displayableMatch.selectedSegment.coordinates;
-        const startPoint = coords[0];
-        const endPoint = coords[coords.length - 1];
-        const segmentBearing = calculateBearing(startPoint[0], startPoint[1], endPoint[0], endPoint[1]);
-        const diff = calculateHeadingDifference(heading, segmentBearing);
-
-        direction = diff < 90 ? 'UP' : 'DOWN';
-      }
-    }
-
-    if (direction !== 'UNKNOWN') {
-      this.lastConfirmedDirection = direction;
-    } else if (navState && navState.direction !== 'UNKNOWN') {
-      direction = navState.direction;
-      this.lastConfirmedDirection = direction;
-    } else if (this.lastConfirmedDirection !== 'UNKNOWN') {
-      direction = this.lastConfirmedDirection;
-    } else {
-      direction = 'UP';
-    }
+    let direction: TravelDirection = this.resolveDirection(sample, displayableMatch, speedState, navState);
+    // Only a direction some trustworthy evidence produced counts as confirmed. The fallbacks in
+    // resolveDirection (the last direction, navState, the 'UP' default) never do.
+    const directionConfirmed = this.headingDirection !== 'UNKNOWN' && this.headingDirection === direction;
+    if (!isUpDirection(direction) && !isDownDirection(direction)) direction = 'UP';
 
     if (sample) {
       this.lastSample = sample;
@@ -246,6 +252,7 @@ export class JourneyStateEstimator {
       return {
         line: selectedLine,
         direction,
+        directionConfirmed,
         directionName: null,
         previousStation: null,
         nextStation: null,
@@ -418,6 +425,7 @@ export class JourneyStateEstimator {
     return {
       line: selectedLine,
       direction,
+      directionConfirmed,
       directionName,
       previousStation,
       nextStation,
@@ -431,15 +439,132 @@ export class JourneyStateEstimator {
     };
   }
 
+  /**
+   * The travel direction for this update. It changes only on trustworthy evidence:
+   * - a valid GPS course (finite, 0-360) at >= MIN_HEADING_SPEED_MPS, compared with the
+   *   track leg under the train (not the segment chord, which can point the other way), or
+   * - movement along the route from an anchor fix on the same route of more than
+   *   MIN_DIRECTION_DISPLACEMENT_METERS and both fixes' accuracy.
+   * Render ticks pass the last fix in again; a repeated fix is never evidence. Stopping,
+   * losing the route or switching route drops the confirmation (not the direction itself,
+   * which dead reckoning still needs).
+   */
+  private resolveDirection(
+    sample: LocationSample | null,
+    match: RouteMatch | null,
+    speedState: FullSpeedState | undefined,
+    navState: TrackNavigationState | undefined
+  ): TravelDirection {
+    let raw: TravelDirection | null = null;
+    let routeSwitched = false;
+    if (match) {
+      const routeKey = match.selectedSegment.routeId ?? match.selectedLine.id;
+      if (routeKey !== this.headingRouteKey) {
+        // A direction confirmed on one route says nothing about another: an automatic switch
+        // (which never calls invalidateRoute) may land on a route whose from -> to runs the other way.
+        routeSwitched = this.headingRouteKey !== null;
+        this.clearDirectionEvidence();
+        this.headingRouteKey = routeKey;
+      }
+    }
+    if (match && sample) {
+      const segment = match.selectedSegment;
+      const routeKey = this.headingRouteKey ?? match.selectedLine.id;
+      if (speedState?.isStopped) {
+        // A stop is where trains turn back; the next departure has to prove its direction.
+        this.headingDirection = 'UNKNOWN';
+        this.directionAnchor = null;
+      }
+
+      if (isValidHeading(sample.headingDegrees)) {
+        raw = this.localTrackDirection(sample, segment, sample.headingDegrees);
+      }
+      const previous = this.lastSample;
+      const isNew = sample !== previous && (previous === null || sample.timestampMs > previous.timestampMs);
+      if (isNew) {
+        const evidence = this.headingEvidence(sample, raw) ?? this.displacementEvidence(sample, segment, routeKey);
+        if (evidence) this.headingDirection = evidence;
+      }
+    }
+
+    // Unconfirmed, keep what dead reckoning already runs on (navState is fed from the last
+    // output) rather than follow a raw course, which is noisy at low speed - except right after
+    // a route switch, where the old direction may refer to the other route's from -> to.
+    let direction: TravelDirection;
+    if (this.headingDirection !== 'UNKNOWN') {
+      direction = this.headingDirection;
+    } else if (routeSwitched && raw) {
+      direction = raw;
+    } else if (navState && navState.direction !== 'UNKNOWN') {
+      direction = navState.direction;
+    } else if (this.lastConfirmedDirection !== 'UNKNOWN') {
+      direction = this.lastConfirmedDirection;
+    } else if (raw) {
+      direction = raw;
+    } else {
+      direction = 'UP';
+    }
+    this.lastConfirmedDirection = direction;
+    return direction;
+  }
+
+  private headingEvidence(sample: LocationSample, localDirection: TravelDirection | null): TravelDirection | null {
+    const moving = sample.speedMps !== null && sample.speedMps >= MIN_HEADING_SPEED_MPS;
+    return moving ? localDirection : null;
+  }
+
+  private displacementEvidence(sample: LocationSample, segment: TrackSegment, routeKey: string): TravelDirection | null {
+    const projection = this.projector.projectPointToSegment(sample.latitude, sample.longitude, segment);
+    // Off the polyline (e.g. past a segment end, where the projection pins to the end vertex)
+    // the projected position does not move with the train: neither compare nor anchor it.
+    if (projection.distanceToPolylineMeters > Math.max(sample.accuracyMeters, MIN_OFF_TRACK_METERS)) return null;
+
+    const current: DirectionAnchor = {
+      routeKey,
+      trackPositionMeters: projection.trackPositionMeters,
+      accuracyMeters: sample.accuracyMeters,
+      timestampMs: sample.timestampMs,
+    };
+    const anchor = this.directionAnchor;
+    if (!anchor || anchor.routeKey !== routeKey || sample.timestampMs - anchor.timestampMs > DIRECTION_ANCHOR_MAX_AGE_MS) {
+      this.directionAnchor = current;
+      return null;
+    }
+    const moved = current.trackPositionMeters - anchor.trackPositionMeters;
+    const needed = Math.max(anchor.accuracyMeters + current.accuracyMeters, MIN_DIRECTION_DISPLACEMENT_METERS);
+    if (Math.abs(moved) < needed) return null;
+    this.directionAnchor = current;
+    return moved > 0 ? 'UP' : 'DOWN';
+  }
+
+  /** UP when `heading` runs from -> to along the polyline leg closest to the fix. */
+  private localTrackDirection(sample: LocationSample, segment: TrackSegment, heading: number): TravelDirection | null {
+    const coords = segment.coordinates;
+    if (coords.length < 2) return null;
+    const closest = findClosestPointOnPolyline(sample.latitude, sample.longitude, coords);
+    const legIndex = Math.min(closest.segmentIndex, coords.length - 2);
+    const [legStart, legEnd] = [coords[legIndex], coords[legIndex + 1]];
+    const legBearing = calculateBearing(legStart[0], legStart[1], legEnd[0], legEnd[1]);
+    return calculateHeadingDifference(heading, legBearing) < 90 ? 'UP' : 'DOWN';
+  }
+
+  private clearDirectionEvidence(): void {
+    this.headingDirection = 'UNKNOWN';
+    this.headingRouteKey = null;
+    this.directionAnchor = null;
+  }
+
   public reset(): void {
     this.lastSample = null;
     this.lastConfirmedDirection = 'UNKNOWN';
+    this.clearDirectionEvidence();
     this.cachedLine = null;
     this.lastMatchTimestampMs = null;
   }
 
   public invalidateRoute(): void {
     this.lastConfirmedDirection = 'UNKNOWN';
+    this.clearDirectionEvidence();
     this.cachedLine = null;
     this.lastMatchTimestampMs = null;
   }

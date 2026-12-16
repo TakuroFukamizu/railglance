@@ -1,12 +1,40 @@
 import { FullSpeedState } from '../../domain/models/location';
 import { JourneyState } from '../../domain/models/railway';
 import { HudViewModel, HudStatusMode } from '../../domain/models/hud';
+import { TrackConditionState } from '../../domain/models/track-condition';
+
+/**
+ * Status modes where the track position is not trustworthy enough to name a curve or
+ * gradient (docs/CURVE_RADIUS_AND_GRADIENT_DESIGN.md 7.2). REACQUIRING is included
+ * because the position is being corrected under it.
+ */
+const GEOMETRY_HIDDEN_MODES: ReadonlySet<HudStatusMode> = new Set(['LOST', 'UNCERTAIN', 'REACQUIRING']);
+
+/**
+ * Formats the current curve/gradient as e.g. "R400m  登25‰". Shows only the absolute
+ * gradient when the direction of travel is not confirmed, and an empty string when there
+ * is nothing to show (never a "--" placeholder).
+ */
+export function formatTrackGeometryText(state: TrackConditionState | null): string {
+  if (!state) return '';
+  const parts: string[] = [];
+  if (state.curveRadiusMeters !== null) {
+    parts.push(`R${state.curveRadiusMeters}m`);
+  }
+  if (state.gradientPermille !== null) {
+    const magnitude = Math.abs(state.gradientPermille);
+    if (!state.gradientDirectionKnown) parts.push(`${magnitude}‰`);
+    else parts.push(`${state.gradientPermille >= 0 ? '登' : '降'}${magnitude}‰`);
+  }
+  return parts.join('  ');
+}
 
 export class HudRenderer {
   public createViewModel(
     speedState: FullSpeedState,
     journeyState: JourneyState,
-    currentTimeMs: number
+    currentTimeMs: number,
+    trackCondition: TrackConditionState | null = null
   ): HudViewModel {
     const { selectedEstimate, smoothedSpeedKmh, navState } = speedState;
     const { line, directionName, previousStation, nextStation, distanceToNextStationMeters, progressRatio: journeyProgressRatio, confidence, status } = journeyState;
@@ -114,6 +142,8 @@ export class HudRenderer {
       leftInfo = `${previousStation.name} 停車中`;
     }
 
+    const trackGeometryText = GEOMETRY_HIDDEN_MODES.has(statusMode) ? '' : formatTrackGeometryText(trackCondition);
+
     // 6. Formulate Raw Formatted Text
     const rawFormattedText = this.formatG2RawText(
       displaySpeedKmhText,
@@ -124,6 +154,7 @@ export class HudRenderer {
       nextStationName,
       progressRatio,
       distanceToNextText,
+      trackGeometryText,
       leftInfo,
       statusRightText,
       statusMode
@@ -143,7 +174,7 @@ export class HudRenderer {
         previousStationName,
         nextStationName,
         progressRatio,
-        segmentMaxSpeedText: '区間標準',
+        trackGeometryText,
         distanceToNextText,
       },
       footer: {
@@ -165,6 +196,7 @@ export class HudRenderer {
     nextStation: string,
     progressRatio: number | null,
     distText: string,
+    trackGeometryText: string,
     _footerLeft: string,
     statusRightText: string,
     statusMode: HudStatusMode
@@ -184,6 +216,6 @@ export class HudRenderer {
       progressBarStr = `${leftBar}●${rightBar}`;
     }
 
-    return `${lineName}    ${serviceOrDir}\n\n       ${speedText} km/h${estMark}\n\n${prevStation} ${progressBarStr} ${nextStation}\n${distText}        ${statusRightText}`;
+    return `${lineName}    ${serviceOrDir}\n\n       ${speedText} km/h${estMark}\n\n${prevStation} ${progressBarStr} ${nextStation}\n${trackGeometryText ? `${trackGeometryText}  ` : ''}${distText}        ${statusRightText}`;
   }
 }

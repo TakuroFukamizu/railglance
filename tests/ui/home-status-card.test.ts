@@ -12,6 +12,7 @@ function model(overrides: Partial<HudViewModel> = {}): HudViewModel {
       nextStationName: '座間',
       progressRatio: 0.4,
       distanceToNextText: '次まで 4.2km',
+      trackGeometryText: '',
     },
     footer: { leftInfo: '', statusRight: 'GPS' },
     statusMode: 'GPS',

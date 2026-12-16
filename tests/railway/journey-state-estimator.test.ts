@@ -908,3 +908,250 @@ describe('JourneyStateEstimator - direction label without curated direction name
     expect(state.directionName).toBe('下り');
   });
 });
+
+describe('JourneyStateEstimator - direction confirmation', () => {
+  const LINE: RailwayLine = { id: 'line-1', operatorId: 'odakyu', name: '小田急線' };
+  const MATCH: RouteMatch = {
+    selectedLine: LINE,
+    selectedSegment: SEG_1,
+    confidence: 0.9,
+    candidates: [],
+    timestampMs: 10000,
+  };
+
+  const sampleWithHeading = (headingDegrees: number | null): LocationSample => ({
+    latitude: 35.466,
+    longitude: 139.395,
+    accuracyMeters: 10,
+    speedMps: 25,
+    headingDegrees,
+    timestampMs: 10000,
+  });
+
+  const navState = (direction: 'UP' | 'DOWN' | 'UNKNOWN'): TrackNavigationState => ({
+    ...buildNavState('UP', 1500, SEG_1.id),
+    direction,
+  });
+
+  it('marks direction confirmed when derived from heading', async () => {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+
+    const state = await estimator.update(sampleWithHeading(30), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+
+    expect(state.direction).toBe('UP');
+    expect(state.directionConfirmed).toBe(true);
+  });
+
+  it('does not treat the defaulted UP as confirmed on the next tick', async () => {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+
+    const first = await estimator.update(sampleWithHeading(null), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+    expect(first.direction).toBe('UP');
+    expect(first.directionConfirmed).toBe(false);
+
+    // The controller feeds the defaulted UP back through navState; it must stay unconfirmed.
+    const second = await estimator.update(null, MATCH, DUMMY_SPEED_STATE, navState('UP'), SEG_1);
+    expect(second.direction).toBe('UP');
+    expect(second.directionConfirmed).toBe(false);
+  });
+
+  it('keeps a confirmed DOWN on the repeated, heading-less sample a render tick passes in', async () => {
+    // SEG_1 runs NNE. Confirm DOWN from 110 m of movement SSW, then pass the same fix again:
+    // the bearing from a point to itself is 0° (north), which used to read as UP.
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    const first = { ...sampleWithHeading(null), latitude: 35.467, longitude: 139.3955 };
+    const second = { ...sampleWithHeading(null), latitude: 35.466, longitude: 139.395, timestampMs: 14000 };
+
+    await estimator.update(first, MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+    const confirmed = await estimator.update(second, MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+    expect(confirmed).toMatchObject({ direction: 'DOWN', directionConfirmed: true });
+
+    const repeated = await estimator.update(second, MATCH, DUMMY_SPEED_STATE, navState('DOWN'), SEG_1);
+    expect(repeated).toMatchObject({ direction: 'DOWN', directionConfirmed: true });
+  });
+
+  it('ignores a non-finite or out-of-range GPS heading', async () => {
+    for (const heading of [Number.NaN, -1, 360]) {
+      const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+      const state = await estimator.update(sampleWithHeading(heading), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+      expect(state.directionConfirmed).toBe(false);
+    }
+  });
+
+  it('ignores a GPS heading while the train is barely moving', async () => {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    const stopped = { ...sampleWithHeading(30), speedMps: 0.5 };
+
+    const state = await estimator.update(stopped, MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+
+    expect(state.directionConfirmed).toBe(false);
+  });
+
+  it('confirms from a computed bearing only beyond the GPS accuracy', async () => {
+    const jitter = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    await jitter.update(sampleWithHeading(null), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+    const jittered = { ...sampleWithHeading(null), latitude: 35.46605, timestampMs: 11000 }; // ~5 m
+    expect((await jitter.update(jittered, MATCH, DUMMY_SPEED_STATE, navState('UP'), SEG_1)).directionConfirmed).toBe(false);
+
+    const moving = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    await moving.update(sampleWithHeading(null), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+    const along = { ...sampleWithHeading(null), latitude: 35.4669, longitude: 139.3953, timestampMs: 11000 }; // ~100 m NNE
+    expect((await moving.update(along, MATCH, DUMMY_SPEED_STATE, navState('UP'), SEG_1)).directionConfirmed).toBe(true);
+  });
+
+  it('confirms from the local track leg when it disagrees with the segment chord', async () => {
+    // Horseshoe: north, east, then back south. The chord runs due east; a train on the last
+    // leg heading south is travelling from -> to (UP), whatever the chord says.
+    const horseshoe: TrackSegment = {
+      ...SEG_1,
+      coordinates: [
+        [35.0, 139.0],
+        [35.01, 139.0],
+        [35.01, 139.01],
+        [35.0, 139.01],
+      ],
+    };
+    const match: RouteMatch = { ...MATCH, selectedSegment: horseshoe };
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    const onLastLeg = { ...sampleWithHeading(180), latitude: 35.005, longitude: 139.01 };
+
+    const state = await estimator.update(onLastLeg, match, DUMMY_SPEED_STATE, navState('UNKNOWN'), horseshoe);
+
+    expect(state.direction).toBe('UP');
+    expect(state.directionConfirmed).toBe(true);
+  });
+
+  it('drops a confirmed direction when the matcher switches to another route by itself', async () => {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    await estimator.update(sampleWithHeading(30), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+
+    // An automatic switch (no invalidateRoute) to a route whose from -> to may run the
+    // other way: UP confirmed on the old route says nothing about the new one.
+    const otherLine: RailwayLine = { ...LINE, id: 'line-2' };
+    const otherSegment: TrackSegment = { ...SEG_1, id: 'seg-other', lineId: 'line-2', routeId: 'route-other' };
+    const switched: RouteMatch = { ...MATCH, selectedLine: otherLine, selectedSegment: otherSegment };
+    const state = await estimator.update(null, switched, DUMMY_SPEED_STATE, navState('UP'), otherSegment);
+
+    expect(state.direction).toBe('UP');
+    expect(state.directionConfirmed).toBe(false);
+  });
+
+  it('clears confirmation on invalidateRoute', async () => {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    await estimator.update(sampleWithHeading(30), MATCH, DUMMY_SPEED_STATE, navState('UNKNOWN'), SEG_1);
+
+    estimator.invalidateRoute();
+    const state = await estimator.update(null, MATCH, DUMMY_SPEED_STATE, navState('UP'), SEG_1);
+
+    expect(state.direction).toBe('UP');
+    expect(state.directionConfirmed).toBe(false);
+  });
+});
+
+describe('JourneyStateEstimator - direction from trustworthy evidence only', () => {
+  const LINE: RailwayLine = { id: 'line-1', operatorId: 'odakyu', name: '小田急線' };
+  // Due north, 1112 m: from -> to is UP.
+  const NORTH: TrackSegment = {
+    id: 'seg-north', lineId: 'line-1', routeId: 'route-1', fromStationId: 'st-1', toStationId: 'st-2',
+    coordinates: [[35.0, 139.0], [35.01, 139.0]], lengthMeters: 1112, startOffsetMeters: 0,
+  };
+  const MATCH: RouteMatch = { selectedLine: LINE, selectedSegment: NORTH, confidence: 0.9, candidates: [], timestampMs: 0 };
+  const moving = { ...DUMMY_SPEED_STATE, isStopped: false } as FullSpeedState;
+  const stopped = { ...DUMMY_SPEED_STATE, isStopped: true } as FullSpeedState;
+  const fix = (t: number, latitude: number, headingDegrees: number | null, speedMps: number | null, accuracyMeters = 5): LocationSample => ({
+    latitude, longitude: 139.0, accuracyMeters, speedMps, headingDegrees, timestampMs: t,
+  });
+  const nav = (direction: 'UP' | 'DOWN' | 'UNKNOWN' = 'UNKNOWN'): TrackNavigationState => ({
+    ...buildNavState('UP', 500, NORTH.id), direction,
+  });
+
+  async function drive(steps: Array<{ sample: LocationSample; speed?: FullSpeedState }>) {
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    let direction: 'UP' | 'DOWN' | 'UNKNOWN' = 'UNKNOWN';
+    const states = [];
+    for (const { sample, speed } of steps) {
+      const state = await estimator.update(sample, MATCH, speed ?? moving, nav(direction), NORTH);
+      direction = state.direction === 'UP' || state.direction === 'DOWN' ? state.direction : 'UNKNOWN';
+      states.push(state);
+    }
+    return states;
+  }
+
+  it('neither flips nor confirms the other way on a NaN heading', async () => {
+    const states = await drive([
+      { sample: fix(1000, 35.004, 0, 20) },
+      { sample: fix(2000, 35.0042, Number.NaN, 20) },
+    ]);
+    expect(states[0]).toMatchObject({ direction: 'UP', directionConfirmed: true });
+    expect(states[1].direction).toBe('UP');
+  });
+
+  it('drops the confirmation when the train stops', async () => {
+    const states = await drive([
+      { sample: fix(1000, 35.004, 0, 20) },
+      { sample: fix(9000, 35.0042, null, 0), speed: stopped },
+    ]);
+    expect(states[1].directionConfirmed).toBe(false);
+  });
+
+  it('does not re-confirm the old direction from jitter after turning back at a stop', async () => {
+    // Fable's trace: UP confirmed at speed, stop, then depart south slowly; one fix jitters 2 m north.
+    const states = await drive([
+      { sample: fix(1000, 35.0040, null, 22) },
+      { sample: fix(2000, 35.0042, null, 22) },
+      { sample: fix(3000, 35.0044, null, 22) },
+      { sample: fix(60000, 35.0044, null, 0), speed: stopped },
+      { sample: fix(61000, 35.00438, null, 2) },
+      { sample: fix(62000, 35.00434, null, 4) },
+      { sample: fix(63000, 35.00436, null, 5) },
+      { sample: fix(64000, 35.00428, null, 8) },
+      { sample: fix(65000, 35.00418, null, 11) },
+    ]);
+    expect(states[2]).toMatchObject({ direction: 'UP', directionConfirmed: true });
+    for (const state of states.slice(3)) {
+      expect(state.directionConfirmed && state.direction === 'UP').toBe(false);
+    }
+    // 24 m south of the stop: beyond 20 m and both accuracies, so DOWN is now confirmed.
+    expect(states.at(-1)).toMatchObject({ direction: 'DOWN', directionConfirmed: true });
+  });
+
+  it('confirms a slow train without a heading once it has moved far enough along the track', async () => {
+    // 15 m per fix (54 km/h at 1 Hz): no single step reaches 20 m, but two do.
+    const states = await drive([
+      { sample: fix(1000, 35.0040, null, 15) },
+      { sample: fix(2000, 35.004135, null, 15) },
+      { sample: fix(3000, 35.00427, null, 15) },
+    ]);
+    expect(states[1].directionConfirmed).toBe(false);
+    expect(states[2]).toMatchObject({ direction: 'UP', directionConfirmed: true });
+  });
+
+  it('needs more displacement than both fixes\' accuracy together', async () => {
+    // Anchor at 40 m accuracy; the next fix is 25 m "south" at 5 m accuracy: inside 45 m of noise.
+    const states = await drive([
+      { sample: fix(1000, 35.0040, 0, 20) },
+      { sample: fix(2000, 35.00425, null, 10, 40) },
+      { sample: fix(3000, 35.0040, null, 10, 5) },
+    ]);
+    expect(states[2]).toMatchObject({ direction: 'UP', directionConfirmed: true });
+  });
+
+  it('takes the direction from the track leg under the train, not the segment chord', async () => {
+    // Curved segment: chord runs east, the last leg runs south. Heading 180° on that leg is
+    // travel from -> to (UP); the chord comparison called it DOWN and dead reckoning ran backwards.
+    const hook: TrackSegment = {
+      ...NORTH, id: 'seg-hook',
+      coordinates: [[35.0, 139.0], [35.01, 139.0], [35.01, 139.01], [35.0, 139.01]],
+      lengthMeters: 3130,
+    };
+    const estimator = new JourneyStateEstimator(new MockStationDatabase(), DEFAULT_TRACKING_CONFIG);
+    const state = await estimator.update(
+      { ...fix(1000, 35.005, 180, 10), longitude: 139.01 },
+      { ...MATCH, selectedSegment: hook },
+      moving,
+      nav(),
+      hook
+    );
+    expect(state).toMatchObject({ direction: 'UP', directionConfirmed: true });
+  });
+});

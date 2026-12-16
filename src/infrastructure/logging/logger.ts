@@ -1,6 +1,7 @@
 import { LocationSample, FullSpeedState } from '../../domain/models/location';
 import { JourneyState, RouteLockEvent, RouteMatch } from '../../domain/models/railway';
 import { HudViewModel } from '../../domain/models/hud';
+import { TrackConditionState } from '../../domain/models/track-condition';
 import { TelemetrySink, NoopTelemetrySink } from '../telemetry/sinks';
 import {
   createEstimationTelemetryEvent,
@@ -17,6 +18,7 @@ export type EstimationLogEntry = {
   match: RouteMatch | null;
   journey: JourneyState;
   hudViewModel: HudViewModel;
+  trackCondition?: TrackConditionState;
   bridgeConnected?: boolean;
   lastImageResult?: string;
   bridgeStalled?: boolean;

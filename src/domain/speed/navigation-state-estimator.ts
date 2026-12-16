@@ -2,6 +2,7 @@ import { TrackingConfig } from '../../config/tracking-config';
 import { LocationSample, TrackNavigationState } from '../models/location';
 import { RouteMatch, TrackSegment, shouldDisplaySelectedRoute } from '../models/railway';
 import { RoutePositionProjector } from '../railway/route-position-projector';
+import { haversineDistance } from '../geo/distance';
 
 export interface GpsObservation {
   sample: LocationSample;
@@ -72,6 +73,12 @@ export class NavigationStateEstimator {
     this.navState.segmentId = null;
     this.navState.direction = 'UNKNOWN';
     this.navState.trackPositionMeters = null;
+    this.navState.lastPositionFixTimestampMs = null;
+    this.navState.lastPositionFixAccuracyMeters = null;
+    this.navState.lastPositionFixOffTrackMeters = null;
+    this.navState.lastPositionFixSpeedMps = null;
+    this.navState.lastPositionFixAtSegmentEnd = false;
+    this.navState.predictedGapMeters = 0;
   }
 
   /**
@@ -180,6 +187,13 @@ export class NavigationStateEstimator {
         console.log(
           `[DR Segment Crossing] Transitioning from ${segment.id} -> ${adjacent.id} at offset ${this.navState.trackPositionMeters}m`
         );
+        // Where adjacent does not start where this segment ends, the position jumps a hole.
+        const leaving = movingDown ? segment.coordinates[0] : segment.coordinates[segment.coordinates.length - 1];
+        const entering = movingDown ? adjacent.coordinates[adjacent.coordinates.length - 1] : adjacent.coordinates[0];
+        if (leaving && entering) {
+          this.navState.predictedGapMeters =
+            (this.navState.predictedGapMeters ?? 0) + haversineDistance(leaving[0], leaving[1], entering[0], entering[1]);
+        }
         this.currentSegment = adjacent;
         this.navState.segmentId = adjacent.id;
         this.navState.routeId = adjacent.routeId ?? this.navState.routeId;
@@ -189,8 +203,28 @@ export class NavigationStateEstimator {
     // 3. Navigation Mode state machine based on GPS Age
     const motionCoastingActive = motionFresh && gpsAgeMs <= this.config.motionCoastingMaxMs;
     this.updateNavigationMode(gpsAgeMs, false, motionCoastingActive);
+    this.capModeByPositionFixAge(nowMs);
 
     return this.navState;
+  }
+
+  /**
+   * Fixes that did not place the train on the route only refresh speed; the route position has
+   * been predicted since the last one that did. Past 2 s, do not report that as GPS-locked.
+   * (Not dead reckoning either: the route is being held through a match gap, and the journey
+   * estimator bases that gap's grace period on the mode.)
+   */
+  private capModeByPositionFixAge(nowMs: number): void {
+    const positionFixMs = this.navState.lastPositionFixTimestampMs;
+    if (
+      this.navState.mode === 'gps-locked' &&
+      this.navState.trackPositionMeters !== null &&
+      positionFixMs !== null && positionFixMs !== undefined &&
+      nowMs - positionFixMs > 2000
+    ) {
+      this.navState.mode = 'gps-degraded';
+      this.navState.confidence = 0.75;
+    }
   }
 
   /**
@@ -228,6 +262,12 @@ export class NavigationStateEstimator {
 
       const proj = this.projector.projectPointToSegment(sample.latitude, sample.longitude, match.selectedSegment);
       obsTrackPositionMeters = proj.trackPositionMeters;
+      this.navState.lastPositionFixTimestampMs = nowMs;
+      this.navState.lastPositionFixAccuracyMeters = sample.accuracyMeters;
+      this.navState.lastPositionFixOffTrackMeters = proj.distanceToPolylineMeters;
+      this.navState.lastPositionFixSpeedMps = sample.speedMps;
+      this.navState.lastPositionFixAtSegmentEnd = proj.atEndVertex;
+      this.navState.predictedGapMeters = 0;
     }
 
     // Velocity & Acceleration derivation from GPS
@@ -283,6 +323,8 @@ export class NavigationStateEstimator {
 
     const gpsAgeMs = 0;
     this.updateNavigationMode(gpsAgeMs, isLowAccuracy);
+
+    this.capModeByPositionFixAge(nowMs);
 
     return this.navState;
   }

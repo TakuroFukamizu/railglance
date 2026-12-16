@@ -51,6 +51,7 @@ function viewModel(speed: string): HudViewModel {
       nextStationName: '座間',
       progressRatio: 0.5,
       distanceToNextText: '次まで 1km',
+      trackGeometryText: '',
     },
     footer: { leftInfo: '上り', statusRight: 'GPS' },
     statusMode: 'GPS',

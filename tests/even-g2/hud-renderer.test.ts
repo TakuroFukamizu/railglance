@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { HudRenderer } from '../../src/infrastructure/even-g2/hud-renderer';
+import { HudRenderer, formatTrackGeometryText } from '../../src/infrastructure/even-g2/hud-renderer';
+import { EMPTY_TRACK_CONDITION, TrackConditionState } from '../../src/domain/models/track-condition';
 import { FullSpeedState, NavigationMode, SpeedEstimate } from '../../src/domain/models/location';
 import { JourneyState, RailwayLine, Station } from '../../src/domain/models/railway';
 
@@ -179,5 +180,96 @@ describe('HudRenderer status mapping', () => {
     expect(model.header.lineName).toBe('小田急小田原線');
     expect(model.footer.statusRight).toBe('確認中');
     expect(model.speed.displaySpeedKmhText).toBe('78');
+  });
+});
+
+describe('HudRenderer track geometry text', () => {
+  const renderer = new HudRenderer();
+  const condition = (overrides: Partial<TrackConditionState>): TrackConditionState => ({
+    ...EMPTY_TRACK_CONDITION,
+    confidence: 0.9,
+    ...overrides,
+  });
+  const STEEP_CURVE = condition({
+    curveRadiusMeters: 400,
+    curveSectionId: 'c',
+    curveValueKind: 'curated',
+    gradientPermille: 25,
+    gradientDirectionKnown: true,
+    gradientSectionId: 'g',
+    gradientValueKind: 'curated',
+  });
+  const gpsState = (nowMs: number, mode: NavigationMode = 'gps-locked') => speedState(
+    { speedKmh: 80, confidence: 0.9, source: 'os-geolocation', timestamp: nowMs },
+    80,
+    mode
+  );
+
+  it('formats radius and direction-aware gradient', () => {
+    expect(formatTrackGeometryText(STEEP_CURVE)).toBe('R400m  登25‰');
+    expect(formatTrackGeometryText({ ...STEEP_CURVE, gradientPermille: -25 })).toBe('R400m  降25‰');
+    expect(formatTrackGeometryText(condition({ gradientPermille: 25, gradientDirectionKnown: false }))).toBe('25‰');
+    expect(formatTrackGeometryText(condition({ curveRadiusMeters: 400 }))).toBe('R400m');
+    expect(formatTrackGeometryText(EMPTY_TRACK_CONDITION)).toBe('');
+    expect(formatTrackGeometryText(null)).toBe('');
+  });
+
+  it('puts the geometry text into the view model and raw text', () => {
+    const nowMs = LAST_GPS_MS + 500;
+    const model = renderer.createViewModel(gpsState(nowMs), journeyState(), nowMs, STEEP_CURVE);
+
+    expect(model.statusMode).toBe('GPS');
+    expect(model.segment.trackGeometryText).toBe('R400m  登25‰');
+    const lines = model.rawFormattedText.split('\n');
+    expect(lines[lines.length - 1].startsWith('R400m  登25‰')).toBe(true);
+  });
+
+  it('blanks the geometry text while uncertain, reacquiring, or lost', () => {
+    const nowMs = LAST_GPS_MS + 500;
+    const uncertain = renderer.createViewModel(gpsState(nowMs), journeyState({ lockState: 'SUSPICIOUS' }), nowMs, STEEP_CURVE);
+    expect(uncertain.statusMode).toBe('UNCERTAIN');
+    expect(uncertain.segment.trackGeometryText).toBe('');
+
+    const reacquiring = renderer.createViewModel(gpsState(nowMs, 'reacquiring'), journeyState(), nowMs, STEEP_CURVE);
+    expect(reacquiring.statusMode).toBe('REACQUIRING');
+    expect(reacquiring.segment.trackGeometryText).toBe('');
+
+    const lost = renderer.createViewModel(gpsState(nowMs, 'lost'), journeyState(), nowMs, STEEP_CURVE);
+    expect(lost.statusMode).toBe('LOST');
+    expect(lost.segment.trackGeometryText).toBe('');
+    expect(lost.rawFormattedText).not.toContain('R400m');
+  });
+
+  it('keeps the geometry text during dead reckoning and speed unknown', () => {
+    const nowMs = LAST_GPS_MS + 30000;
+    const dr = renderer.createViewModel(
+      speedState(
+        { speedKmh: 80, confidence: 0.5, source: 'dead-reckoning', timestamp: nowMs, estimated: true },
+        80,
+        'dead-reckoning'
+      ),
+      journeyState(),
+      nowMs,
+      STEEP_CURVE
+    );
+    expect(dr.statusMode).toBe('DR');
+    expect(dr.segment.trackGeometryText).toBe('R400m  登25‰');
+
+    const unknown = renderer.createViewModel(
+      speedState({ speedKmh: null, confidence: 0, source: 'unknown', timestamp: nowMs }, null, 'dead-reckoning-low-confidence'),
+      journeyState(),
+      nowMs,
+      STEEP_CURVE
+    );
+    expect(unknown.statusMode).toBe('SPEED_UNKNOWN');
+    expect(unknown.segment.trackGeometryText).toBe('R400m  登25‰');
+  });
+
+  it('defaults to an empty geometry text when no track condition is given', () => {
+    const nowMs = LAST_GPS_MS + 500;
+    const model = renderer.createViewModel(gpsState(nowMs), journeyState(), nowMs);
+
+    expect(model.segment.trackGeometryText).toBe('');
+    expect(model.rawFormattedText).not.toMatch(/R\d|‰/);
   });
 });

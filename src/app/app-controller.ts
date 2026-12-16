@@ -5,6 +5,7 @@ import { HudViewModel } from '../domain/models/hud';
 import { SpeedEstimator } from '../domain/speed/speed-estimator';
 import { MapMatcher } from '../domain/railway/map-matcher';
 import { JourneyStateEstimator } from '../domain/railway/journey-state-estimator';
+import { TrackConditionEstimator } from '../domain/railway/track-condition-estimator';
 import { RailwayDataRepository } from '../domain/railway/repository';
 import { EvenG2Adapter } from '../infrastructure/even-g2/even-g2-adapter';
 import { HudRenderer } from '../infrastructure/even-g2/hud-renderer';
@@ -91,11 +92,17 @@ export class AppController {
 
   private speedEstimator: SpeedEstimator;
   private hudRenderer: HudRenderer;
+  private trackConditionEstimator = new TrackConditionEstimator();
   private renderTimerId: any = null;
   private isRunning = false;
   private isConnectingEvenG2 = false;
   private renderTickInFlight = false;
   private renderTickPending = false;
+  /**
+   * Bumped whenever a location update is about to change the navigation state. A render tick
+   * that awaited across a bump holds a journey, segment and clock from before that update.
+   */
+  private locationEpoch = 0;
 
   // Location provider lifecycle serialization.
   // - `locationLifecycle` is a never-rejecting tail promise used as a FIFO queue so that
@@ -177,6 +184,7 @@ export class AppController {
     this.mapMatcher.startManualReacquire(nowMs);
     this.flushRouteLockEvents(nowMs);
     this.journeyEstimator.invalidateRoute();
+    this.trackConditionEstimator.reset();
     this.speedEstimator.getNavStateEstimator().clearRoute();
     if (this.latestSample) {
       await this.onLocationUpdate(this.latestSample);
@@ -199,6 +207,7 @@ export class AppController {
     this.mapMatcher.unlockManualRoute(nowMs);
     this.flushRouteLockEvents(nowMs);
     this.journeyEstimator.invalidateRoute();
+    this.trackConditionEstimator.reset();
     this.speedEstimator.getNavStateEstimator().clearRoute();
     this.currentMatch = null;
     if (this.latestSample) {
@@ -434,6 +443,7 @@ export class AppController {
   private resetEstimationState(): void {
     this.speedEstimator.reset();
     this.journeyEstimator.reset();
+    this.trackConditionEstimator.reset();
     this.mapMatcher.reset();
     this.latestSample = null;
     this.currentMatch = null;
@@ -498,6 +508,7 @@ export class AppController {
     }
 
     // 4. Immediate Speed Estimation (Un-blocked by network)
+    this.locationEpoch++;
     const speedState = this.speedEstimator.update(sample, match, trackProgress);
 
     // 5. Estimate journey state & recover status if valid GPS returned
@@ -544,6 +555,15 @@ export class AppController {
 
   private async onRenderTick(): Promise<void> {
     const now = Date.now();
+    const epoch = this.locationEpoch;
+    // A location update during one of the awaits below moved the navigation state on: this
+    // frame would predict with a clock older than that fix (rewinding it) or publish a journey
+    // built from the previous fix over the newer one. Drop it; the next tick renders fresh.
+    const superseded = () => {
+      if (epoch === this.locationEpoch) return false;
+      this.renderTickPending = true;
+      return true;
+    };
 
     // Check speed & DR estimate during render tick
     const currentRouteId = this.speedEstimator.getNavStateEstimator().getState().routeId;
@@ -553,18 +573,23 @@ export class AppController {
         ? await this.repository.findSegmentsNear(this.latestSample.latitude, this.latestSample.longitude, 2000)
         : [];
 
-    this.currentFullSpeedState = await this.speedEstimator.getEstimateAtAsync(now, availableSegments);
+    if (superseded()) return;
+    const estimate = await this.speedEstimator.getEstimateAtAsync(now, availableSegments);
+    if (superseded()) return;
+    this.currentFullSpeedState = estimate;
 
     const currentSeg = this.speedEstimator.getNavStateEstimator().getCurrentSegment();
 
     // Update journey state during DR
-    this.currentJourney = await this.journeyEstimator.update(
+    const journey = await this.journeyEstimator.update(
       this.latestSample,
       this.currentMatch,
       this.currentFullSpeedState,
       this.currentFullSpeedState.navState,
       currentSeg
     );
+    if (superseded()) return;
+    this.currentJourney = journey;
     this.speedEstimator.getNavStateEstimator().setDirection(
       this.toNavigationDirection(this.currentJourney.direction)
     );
@@ -573,6 +598,17 @@ export class AppController {
     if (!this.currentMatch && this.mapMatcher.getLockState?.() === 'REACQUIRING') {
       this.currentJourney.lockState = 'REACQUIRING';
     }
+
+    // Before the GPS_UNAVAILABLE override below: an unknown speed is not a lost track position.
+    // Whether the position is good enough (fix accuracy, age, off-track distance) is the
+    // estimator's position error model, not the speed's isValid (design doc 7.2).
+    const trackCondition = this.trackConditionEstimator.update({
+      segment: currentSeg,
+      navState: this.currentFullSpeedState.navState,
+      journey: this.currentJourney,
+      nowMs: now,
+    });
+
     if (!this.currentFullSpeedState.isValid) {
       this.currentJourney.status = 'GPS_UNAVAILABLE';
     }
@@ -580,7 +616,8 @@ export class AppController {
     this.currentViewModel = this.hudRenderer.createViewModel(
       this.currentFullSpeedState,
       this.currentJourney,
-      now
+      now,
+      trackCondition
     );
 
     // render() is non-blocking for Glass BLE (coalesced flush). Do not let a
@@ -598,6 +635,7 @@ export class AppController {
       match: this.currentMatch,
       journey: this.currentJourney,
       hudViewModel: this.currentViewModel,
+      trackCondition,
       bridgeConnected: this.evenG2Adapter.isBridgeConnected?.() ?? false,
       lastImageResult: this.evenG2Adapter.getLastImageResult(),
       bridgeStalled: bridge?.operation.stalled,

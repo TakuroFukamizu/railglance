@@ -107,7 +107,7 @@ function entry(timestampMs: number, mode: FullSpeedState['navState']['mode'], ro
       speed: { displaySpeedKmhText: '40', unitText: 'km/h', isEstimated: false },
       segment: {
         previousStationName: 'A', nextStationName: 'B', progressRatio: 0.5,
-        segmentMaxSpeedText: '', distanceToNextText: '1km',
+        trackGeometryText: '', distanceToNextText: '1km',
       },
       footer: { leftInfo: '', statusRight: 'GPS' },
       statusMode: 'GPS',

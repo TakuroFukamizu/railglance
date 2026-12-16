@@ -543,7 +543,13 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
       const rightBar = '━'.repeat(totalChars - 1 - dotIdx);
       progressBarStr = `${leftBar}●${rightBar}`;
     }
-    const segmentContent = `${model.segment.previousStationName} ${progressBarStr} ${model.segment.nextStationName}`;
+    const stationLine = `${model.segment.previousStationName} ${progressBarStr} ${model.segment.nextStationName}`;
+    // The curve/gradient text rides as a second line of the segment container
+    // (docs/CURVE_RADIUS_AND_GRADIENT_DESIGN.md 8). Whether the SDK renders '\n' as a line
+    // break is not documented; verify in the simulator and on device.
+    const segmentContent = model.segment.trackGeometryText
+      ? `${stationLine}\n${model.segment.trackGeometryText}`
+      : stationLine;
     const footerContent = `${model.segment.distanceToNextText}               ${model.footer.statusRight}`;
 
     if (headerContent !== this.lastHeaderContent) {
@@ -718,9 +724,11 @@ export class HybridEvenG2Adapter implements EvenG2Adapter {
     });
     const segmentContainer = new TextContainerProperty({
       xPosition: 0,
-      yPosition: 196,
+      // Two lines (stations + progress, curve/gradient) between the speed image
+      // (y=70..170) and the footer (y=248).
+      yPosition: 172,
       width: 576,
-      height: 48,
+      height: 72,
       borderWidth: 0,
       paddingLength: 0,
       containerID: 3,

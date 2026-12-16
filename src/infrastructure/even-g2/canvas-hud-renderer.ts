@@ -128,7 +128,7 @@ export class CanvasHudRenderer {
     this.ctx.fillStyle = COLOR_TERTIARY;
 
     this.ctx.textAlign = 'left';
-    this.ctx.fillText(segment.segmentMaxSpeedText ?? '区間標準', 10, 118);
+    if (segment.trackGeometryText) this.ctx.fillText(segment.trackGeometryText, 10, 118);
 
     this.ctx.textAlign = 'right';
     this.ctx.fillText(segment.distanceToNextText, 278, 118);
