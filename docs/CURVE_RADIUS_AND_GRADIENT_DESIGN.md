@@ -204,10 +204,11 @@ type TrackSegment = {
 - `0 <= startOffsetMeters < endOffsetMeters <= segment.lengthMeters`
 - `minRadiusMeters > 0`
 - 同種区間は重複しないこと
+- 同種区間の `id` は路線内で一意であること（同じ曲線・勾配をセグメント境界で分割した場合だけ同じ `id` を共有する。実行時の表示保持は路線と `id` で区間を識別する）
 - `confidence` は 0〜1 であること
 - 対象とする普通鉄道の想定範囲を大幅に超える勾配は品質ゲートで止めること
 - セグメントを反転した場合、区間オフセットと `LEFT` / `RIGHT` も反転し、勾配の符号も反転すること
-- 値の出典、取得日、ライセンスを区間ごとに追跡できること
+- 値の出典、取得日、ライセンスを区間ごとに追跡できること（`DataProvenance` の `sourceId` / `sourceRecordId` / `sourceVersion`、`acquiredAt`、`licenseId` / `attributionText`。Phase B 以降の ETL 品質ゲートで必須とし、アプリ側の検証では求めない）
 
 配信スキーマのバージョンは `1.1.0` のまま据え置き、任意項目として追加する。理由は次のとおり。
 
@@ -447,6 +448,7 @@ R400m  登25‰                    次まで 4.2km
 | 3 | 実機レイアウト | SEGMENT コンテナを複数行化する（8 節の第一案） |
 | 4 | 推定半径の扱い | Phase A では表示しない。正確値または検証済み手動値のみ |
 | 5 | 表示範囲 | 現在区間のみ。予告表示は対象外 |
+| 6 | 出典情報（provenance） | 区間ごとの `DataProvenance` は Phase B 以降の ETL 品質ゲートで必須にする。アプリ側の検証では求めない（Phase A は合成データのみのため） |
 
 「東海道線」は、JR 東日本の在来線（東海道本線）と解釈した。東海道新幹線ではない。
 
