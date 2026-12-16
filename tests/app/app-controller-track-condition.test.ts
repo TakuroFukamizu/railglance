@@ -77,10 +77,9 @@ describe('AppController track condition', () => {
     expect(entries.at(-1)?.trackCondition?.curveSectionId).toBe('curve-ab');
   });
 
-  it('does not show 登 on a render tick after the train has turned back DOWN', async () => {
-    // +25‰ from -> to (northwards). The train first climbs north far enough to confirm
-    // UP, then creeps back south too slowly to re-confirm. The render tick reuses the
-    // last fix, whose missing heading must not be read as a 0° (northbound, UP) bearing.
+  it('keeps 降 on the render tick that reuses a southbound fix without a heading', async () => {
+    // +25‰ from -> to (northwards); the train runs south, so 降25‰. The render tick passes the
+    // last fix in again: its missing heading must not be read as a 0° (northbound, UP) bearing.
     const gradientSegment: TrackSegment = {
       ...segment,
       curveSections: undefined,
@@ -105,18 +104,15 @@ describe('AppController track condition', () => {
       DEFAULT_TRACKING_CONFIG
     );
     const fix = (timestampMs: number, latitude: number): LocationSample => ({
-      latitude, longitude: 139, accuracyMeters: 5, speedMps: 2, headingDegrees: null, timestampMs,
+      latitude, longitude: 139, accuracyMeters: 5, speedMps: 10, headingDegrees: null, timestampMs,
     });
 
-    await controller.onLocationUpdate(fix(1_000, 35.004));
-    await controller.onLocationUpdate(fix(2_000, 35.0045)); // 55 m north: confirms UP
-    await controller.onLocationUpdate(fix(3_000, 35.0044)); // 11 m south: DOWN, too short to confirm
-    vi.spyOn(Date, 'now').mockReturnValue(3_100);
+    await controller.onLocationUpdate(fix(1_000, 35.0046));
+    await controller.onLocationUpdate(fix(2_000, 35.00435)); // 28 m south: confirms DOWN
+    vi.spyOn(Date, 'now').mockReturnValue(2_100);
     await (controller as any).onRenderTick();
 
-    const text = render.mock.calls.at(-1)?.[0].segment.trackGeometryText;
-    expect(text).toContain('25‰');
-    expect(text).not.toContain('登');
+    expect(render.mock.calls.at(-1)?.[0].segment.trackGeometryText).toBe('降25‰');
   });
 
   it('keeps the track geometry while only the speed is unknown', async () => {
