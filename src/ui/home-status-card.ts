@@ -27,7 +27,7 @@ function syncSuffix(sync?: DatasetSyncStatus): string {
   if (sync.status === 'error' || sync.status === 'unavailable' || (sync.errorMessage ?? '') !== '') {
     return ' · データ取得エラー';
   }
-  return '';
+  return sync.nearbyTilesMissing ? ' · 周辺の配信データなし' : '';
 }
 
 /**

@@ -437,10 +437,13 @@ async function init() {
   const routeCandidateList = document.getElementById('route-candidate-list');
   const routeCandidates = document.getElementById('route-candidates');
   const unlockRouteButton = document.getElementById('btn-unlock-route') as HTMLButtonElement | null;
+  const reacquireButton = document.querySelector<HTMLButtonElement>('#btn-reacquire-route');
+  const reacquireFeedback = document.getElementById('route-reacquire-feedback');
   const routeLockWarning = document.getElementById('route-lock-warning');
 
   // Candidate items as they currently stand in the DOM, in DOM order.
   let renderedCandidates: RouteCandidateItem[] = [];
+  let showReacquireFeedback = false;
 
   const createCandidateButton = (item: RouteCandidateItem): HTMLLIElement => {
     const li = document.createElement('li');
@@ -466,6 +469,18 @@ async function init() {
   const renderRouteControls = () => {
     const match = controller.getCurrentRouteMatch();
     const lockState = match?.lockState ?? 'UNRESOLVED';
+    if (showReacquireFeedback && !reacquireButton?.disabled) {
+      if (lockState === 'LOCKED' || lockState === 'MANUAL_LOCK') {
+        showReacquireFeedback = false;
+        setText(reacquireFeedback, '');
+      } else if (!db.getSyncStatus().currentCellId) {
+        setText(reacquireFeedback, '位置情報を待っています。');
+      } else if (match?.candidates.length) {
+        setText(reacquireFeedback, '走行位置から路線候補を確認しています。');
+      } else {
+        setText(reacquireFeedback, '現在地では路線候補が見つかりません。次の測位で再検索します。');
+      }
+    }
     if (unlockRouteButton) unlockRouteButton.hidden = lockState !== 'MANUAL_LOCK';
     if (routeLockWarning) routeLockWarning.hidden = !(lockState === 'MANUAL_LOCK' && match?.manualLockAway);
 
@@ -501,8 +516,20 @@ async function init() {
     renderHomeStatus(latestModel, syncStatus);
   });
 
-  document.getElementById('btn-reacquire-route')?.addEventListener('click', () => {
-    void controller.startManualReacquire();
+  reacquireButton?.addEventListener('click', async () => {
+    showReacquireFeedback = true;
+    reacquireButton.disabled = true;
+    setText(reacquireFeedback, '路線を再検出しています…');
+    try {
+      await controller.startManualReacquire();
+    } catch (error) {
+      showReacquireFeedback = false;
+      captureRuntimeError(error, 'manual-route-reacquire');
+      setText(reacquireFeedback, '再検出に失敗しました。もう一度お試しください。');
+    } finally {
+      reacquireButton.disabled = false;
+      renderRouteControls();
+    }
   });
 
   document.getElementById('btn-unlock-route')?.addEventListener('click', () => {
@@ -540,7 +567,20 @@ async function init() {
     }
   };
   motionController.subscribe(renderMotionBanner);
-  motionBannerButton?.addEventListener('click', () => void motionController.request());
+  motionBannerButton?.addEventListener('click', () => {
+    // request() reaches DeviceMotionEvent.requestPermission() synchronously, which
+    // WebKit needs to prompt; only the reporting below waits for the outcome.
+    void motionController.request().then(() => {
+      const status = motionSensorProvider.getPermissionStatus();
+      if (status === 'granted') return;
+      // Issue #84: send the raw WebView answer so a refusal by the host can be told
+      // apart from a lost user gesture. No-op in builds without a Sentry DSN.
+      captureRuntimeError(new Error(`Motion permission not granted: ${status}`), 'motion-permission', {
+        status,
+        detail: motionSensorProvider.getLastPermissionDetail(),
+      });
+    });
+  });
   renderMotionBanner();
 
   document.getElementById('btn-replay-odakyu')?.addEventListener('click', () => {

@@ -13,7 +13,11 @@ const HIDDEN: MotionBannerView = { visible: false, message: '', buttonLabel: nul
 
 export const JUST_GRANTED_VISIBLE_MS = 3000;
 
-export function buildMotionBannerView(state: MotionPermissionState, phase: MotionBannerPhase): MotionBannerView {
+export function buildMotionBannerView(
+  state: MotionPermissionState,
+  phase: MotionBannerPhase,
+  detail: string | null = null
+): MotionBannerView {
   const requesting = phase === 'requesting';
   switch (state) {
     case 'granted':
@@ -22,9 +26,16 @@ export function buildMotionBannerView(state: MotionPermissionState, phase: Motio
       }
       return HIDDEN;
     case 'denied':
+      // Inside Even App the WebView answers the request itself: iOS shows no dialog
+      // and Settings has no per-app motion switch. On device (#84) it resolves
+      // 'denied' immediately, also after an Even App restart, so nothing on the
+      // user's side can change it.
       return {
         visible: true,
-        message: '許可されませんでした。端末の設定で Even App のモーションアクセスを許可してください',
+        message:
+          (detail?.startsWith('resolved:denied')
+            ? '現在の Even App がモーションセンサーの利用を許可していないため、トンネル内の速度推定は使えません'
+            : 'モーションセンサーの利用が許可されませんでした') + (detail ? `（詳細: ${detail}）` : ''),
         buttonLabel: '再試行',
         buttonDisabled: requesting,
       };
@@ -57,6 +68,7 @@ export type MotionPermissionSource = {
   getPermissionStatus(): MotionPermissionState;
   onPermissionChange(listener: (state: MotionPermissionState) => void): () => void;
   requestPermission(): Promise<boolean>;
+  getLastPermissionDetail?(): string | null;
 };
 
 export type MotionBannerControllerDeps = {
@@ -84,13 +96,17 @@ export function createMotionBannerController(deps: MotionBannerControllerDeps): 
   // State captured when a request starts. The real provider flips its state before
   // requestPermission() resolves, and the requesting wording must not follow it.
   let requestingFrom: MotionPermissionState | null = null;
+  // Same for the detail: a retry rewrites it before the request settles.
+  let requestingDetail: string | null = null;
   let timer: unknown = null;
   let listeners: Array<(view: MotionBannerView) => void> = [];
 
+  const currentDetail = () => deps.provider.getLastPermissionDetail?.() ?? null;
   const view = () => {
-    const state =
-      phase === 'requesting' && requestingFrom !== null ? requestingFrom : deps.provider.getPermissionStatus();
-    return buildMotionBannerView(state, phase);
+    if (phase === 'requesting' && requestingFrom !== null) {
+      return buildMotionBannerView(requestingFrom, phase, requestingDetail);
+    }
+    return buildMotionBannerView(deps.provider.getPermissionStatus(), phase, currentDetail());
   };
   const emit = () => {
     const v = view();
@@ -114,6 +130,7 @@ export function createMotionBannerController(deps: MotionBannerControllerDeps): 
     async request() {
       clearTimer();
       requestingFrom = deps.provider.getPermissionStatus();
+      requestingDetail = currentDetail();
       setPhase('requesting');
       let granted = false;
       try {
@@ -122,6 +139,7 @@ export function createMotionBannerController(deps: MotionBannerControllerDeps): 
         granted = false;
       }
       requestingFrom = null;
+      requestingDetail = null;
       if (!granted) {
         setPhase('idle');
         return;

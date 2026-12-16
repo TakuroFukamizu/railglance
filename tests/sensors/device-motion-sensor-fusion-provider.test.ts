@@ -165,6 +165,56 @@ describe('DeviceMotionSensorFusionProvider permission state', () => {
     expect(seen).toEqual(['denied', 'granted']);
   });
 
+  it('calls the native requestPermission synchronously so the tap gesture is kept', () => {
+    const requestPermission = vi.fn(() => new Promise<string>(() => {}));
+    installWindow({ requestPermission });
+    const provider = new DeviceMotionSensorFusionProvider();
+    void provider.requestPermission();
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('records the resolved state when the WebView denies without a prompt', async () => {
+    vi.useFakeTimers();
+    installWindow({ requestPermission: async () => 'denied' });
+    const provider = new DeviceMotionSensorFusionProvider();
+    expect(provider.getLastPermissionDetail()).toBeNull();
+    const pending = provider.requestPermission();
+    await vi.advanceTimersByTimeAsync(300);
+    await pending;
+    expect(provider.getLastPermissionDetail()).toBe('resolved:denied');
+  });
+
+  it('marks the detail when the page runs inside a frame', async () => {
+    // WebKit also resolves 'denied' without asking anyone for framed documents that
+    // lack the accelerometer/gyroscope permissions policy.
+    vi.useFakeTimers();
+    installWindow({ requestPermission: async () => 'denied' });
+    const win = (globalThis as unknown as { window: Record<string, unknown> }).window;
+    win.self = win;
+    win.top = {};
+    const provider = new DeviceMotionSensorFusionProvider();
+    const pending = provider.requestPermission();
+    await vi.advanceTimersByTimeAsync(300);
+    await pending;
+    expect(provider.getLastPermissionDetail()).toBe('resolved:denied,framed');
+  });
+
+  it('records the error name when requestPermission rejects', async () => {
+    vi.useFakeTimers();
+    installWindow({
+      requestPermission: async () => {
+        const error = new Error('Requesting device motion access requires a user gesture to prompt');
+        error.name = 'NotAllowedError';
+        throw error;
+      },
+    });
+    const provider = new DeviceMotionSensorFusionProvider();
+    const pending = provider.requestPermission();
+    await vi.advanceTimersByTimeAsync(300);
+    await pending;
+    expect(provider.getLastPermissionDetail()).toBe('rejected:NotAllowedError');
+  });
+
   it('reports denied when requestPermission throws and nothing arrives', async () => {
     vi.useFakeTimers();
     installWindow({

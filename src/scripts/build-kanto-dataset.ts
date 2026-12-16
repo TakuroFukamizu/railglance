@@ -35,7 +35,7 @@ export async function buildKantoDataset(
   if (schemaVersion !== RAILWAY_DATASET_SCHEMA_VERSION) {
     throw new Error(`Unsupported schemaVersion ${schemaVersion}; expected ${RAILWAY_DATASET_SCHEMA_VERSION}`);
   }
-  console.log(`[ETL] Starting Kanto Region Railway Dataset Build (v${version}, schemaVersion ${schemaVersion})...`);
+  console.log(`[ETL] Starting Railway Dataset Build (v${version}, schemaVersion ${schemaVersion})...`);
 
   // 1. Load data from adapters
   const existingAdapter = new ExistingJsonRailwayAdapter();
@@ -134,7 +134,7 @@ export async function buildKantoDataset(
     version,
     schemaVersion,
     generatedAt: new Date().toISOString(),
-    area: 'Kanto buffer; only lines passing station, polyline, and topology quality gates',
+    area: 'Kanto and Osaka–Nagoya–Kanto Tokaido corridor; only lines passing station, polyline, and topology quality gates',
     sources: sourceIds,
     // Deploy tooling refuses to publish a dataset that was not built from the official MLIT source.
     mlitSourced: sourceIds.includes(MLIT_SOURCE_ID),
@@ -173,7 +173,7 @@ export async function buildKantoDataset(
     fs.writeFileSync(reportPath, markdownReport);
   }
 
-  console.log(`[ETL] Kanto Dataset Build (Schema v${schemaVersion}) Completed Successfully! Output: ${outDir}`);
+  console.log(`[ETL] Railway Dataset Build (Schema v${schemaVersion}) Completed Successfully! Output: ${outDir}`);
 }
 
 export type DatasetBuildCliArguments = {
