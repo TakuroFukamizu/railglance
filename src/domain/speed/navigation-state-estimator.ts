@@ -72,6 +72,10 @@ export class NavigationStateEstimator {
     this.navState.segmentId = null;
     this.navState.direction = 'UNKNOWN';
     this.navState.trackPositionMeters = null;
+    this.navState.lastPositionFixTimestampMs = null;
+    this.navState.lastPositionFixAccuracyMeters = null;
+    this.navState.lastPositionFixOffTrackMeters = null;
+    this.navState.lastPositionFixSpeedMps = null;
   }
 
   /**
@@ -189,8 +193,28 @@ export class NavigationStateEstimator {
     // 3. Navigation Mode state machine based on GPS Age
     const motionCoastingActive = motionFresh && gpsAgeMs <= this.config.motionCoastingMaxMs;
     this.updateNavigationMode(gpsAgeMs, false, motionCoastingActive);
+    this.capModeByPositionFixAge(nowMs);
 
     return this.navState;
+  }
+
+  /**
+   * Fixes that did not place the train on the route only refresh speed; the route position has
+   * been predicted since the last one that did. Past 2 s, do not report that as GPS-locked.
+   * (Not dead reckoning either: the route is being held through a match gap, and the journey
+   * estimator bases that gap's grace period on the mode.)
+   */
+  private capModeByPositionFixAge(nowMs: number): void {
+    const positionFixMs = this.navState.lastPositionFixTimestampMs;
+    if (
+      this.navState.mode === 'gps-locked' &&
+      this.navState.trackPositionMeters !== null &&
+      positionFixMs !== null && positionFixMs !== undefined &&
+      nowMs - positionFixMs > 2000
+    ) {
+      this.navState.mode = 'gps-degraded';
+      this.navState.confidence = 0.75;
+    }
   }
 
   /**
@@ -228,6 +252,10 @@ export class NavigationStateEstimator {
 
       const proj = this.projector.projectPointToSegment(sample.latitude, sample.longitude, match.selectedSegment);
       obsTrackPositionMeters = proj.trackPositionMeters;
+      this.navState.lastPositionFixTimestampMs = nowMs;
+      this.navState.lastPositionFixAccuracyMeters = sample.accuracyMeters;
+      this.navState.lastPositionFixOffTrackMeters = proj.distanceToPolylineMeters;
+      this.navState.lastPositionFixSpeedMps = sample.speedMps;
     }
 
     // Velocity & Acceleration derivation from GPS
@@ -283,6 +311,8 @@ export class NavigationStateEstimator {
 
     const gpsAgeMs = 0;
     this.updateNavigationMode(gpsAgeMs, isLowAccuracy);
+
+    this.capModeByPositionFixAge(nowMs);
 
     return this.navState;
   }
