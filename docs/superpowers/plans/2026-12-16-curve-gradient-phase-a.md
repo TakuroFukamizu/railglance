@@ -17,7 +17,7 @@
 - 曲線・勾配から速度（安全速度・制限速度）を一切算出しない。表示閾値に実測速度を使わない。
 - Phase A は `valueKind` が `'authoritative'` または `'curated'` の区間だけを表示する。`'map-derived'` と `'dem-derived'` は表示しない。
 - 現在区間のみを表示し、予告表示はしない。
-- 閾値（7.1 節）: 普通鉄道 `R <= 600`、新幹線等 `R <= 2500`、勾配 `|‰| >= 20`、`enterConfidence 0.80`、`keepConfidence 0.60`、`minimumDisplayMs 3000`。
+- 閾値（7.1 節）: 普通鉄道 `R <= 600`、新幹線等 `R <= 2500`、勾配 `|‰| >= 20`、`enterConfidence 0.80`、`keepConfidence 0.60`、`minimumDisplayMs 3000`。（実装後のレビューで 0.75 / 0.55 と位置誤差モデルに改めた。現行の規則は設計書 7.2 節）
 - 丸め: 半径は 10 m 単位、勾配は 1‰ 単位。
 - 表示文言: `R400m`、`登25‰`、`降25‰`、方向未確定は `25‰`。半径と勾配の両方がある場合は半角スペース2つで連結して `R400m  登25‰`。値がないときは空文字（`--` や `R--` は出さない）。
 - 進行方向: `UP` は `from -> to`、`DOWN` はその逆。`DOWN` では `gradientPermilleForward` の符号を反転する。
@@ -186,7 +186,7 @@ git commit -m "Report whether the journey direction came from a GPS heading"
 2. `localOffset = trackPositionMeters - (segment.startOffsetMeters ?? 0)` で `findSectionAt`。
 3. `valueKind` が `'authoritative'` / `'curated'` 以外の区間は無視する。
 4. 閾値: 曲線は `minRadiusMeters <= 路線の半径閾値`（`lineOverrides[lineId]` → `highSpeedLineIds` に含まれれば新幹線値 → 普通鉄道値の順）。勾配は `|gradientPermilleForward| >= 勾配閾値`。
-5. 信頼度 `c = min(journey.confidence, navState.confidence, section.confidence)`。表示中でない区間は `c >= enterConfidence` で表示開始。表示中の同一区間（`segment.id` と区間 `id` が一致）は `c >= keepConfidence` で維持。
+5. （設計書 7.2 節の位置誤差モデルに置き換え済み。`navState.confidence` は判定に使わない）信頼度 `c = min(journey.confidence, navState.confidence, section.confidence)`。表示中でない区間は `c >= enterConfidence` で表示開始。表示中の同一区間（`segment.id` と区間 `id` が一致）は `c >= keepConfidence` で維持。
 6. 最低表示時間: 表示中の同一区間に位置が留まっている間は、表示開始から `minimumDisplayMs` 未満なら `c` が `keepConfidence` を下回っても表示を続ける。区間を出た、セグメントが変わった、規則1に該当した場合は直ちに消す。
 7. 勾配の符号: `journey.directionConfirmed === true` かつ `journey.direction` が `UP`/`DIRECTION_A` なら正のまま、`DOWN`/`DIRECTION_B` なら反転。それ以外は絶対値を出し `gradientDirectionKnown = false`。
 8. 丸め: 半径 `Math.round(r / 10) * 10`、勾配 `Math.round(g)`。
