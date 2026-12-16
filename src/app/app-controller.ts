@@ -574,6 +574,11 @@ export class AppController {
       this.toNavigationDirection(this.currentJourney.direction)
     );
 
+    // Without a candidate there is no RouteMatch to carry the manual search state.
+    if (!this.currentMatch && this.mapMatcher.getLockState?.() === 'REACQUIRING') {
+      this.currentJourney.lockState = 'REACQUIRING';
+    }
+
     // isValid is false for two reasons. A fix beyond maxGpsAccuracyMeters cannot place the
     // train on a section, so it clears the geometry as before; an unknown speed alone is
     // not a lost track position, and the geometry stays while that position does (7.2).

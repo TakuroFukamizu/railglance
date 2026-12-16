@@ -25,6 +25,7 @@ export type DatasetSyncStatus = {
   schemaVersion?: string;
   baseUrl?: string;
   currentCellId?: string;
+  nearbyTilesMissing?: boolean;
   loadedTileCount?: number;
   totalLines?: number;
   totalStations?: number;
@@ -60,6 +61,8 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
 
   private h3Tiler = new H3Tiler(6);
   private loadedCells = new Set<string>();
+  // A 404 is stable for this immutable dataset version, but is not a downloaded tile.
+  private missingCells = new Set<string>();
   private tileRequests = new Map<string, Promise<void>>();
   private activeBaseUrl?: string;
   private activeVersion?: string;
@@ -162,11 +165,13 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
   public async connectRemoteManifest(baseUrl: string): Promise<void> {
     this.activeBaseUrl = baseUrl.replace(/\/+$/, '');
     baseUrl = this.activeBaseUrl;
+    this.activeVersion = undefined;
     this.currentState = 'downloading';
     this.updateSyncStatus({
       status: 'downloading',
       baseUrl,
       version: 'Checking Manifest...',
+      nearbyTilesMissing: undefined,
     });
 
     try {
@@ -175,7 +180,6 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
       const latestRes = await this.fetchWithStatus(latestUrl, 'latestFetchStatus');
       if (!latestRes.ok) throw new Error(`HTTP ${latestRes.status} on latest.json`);
       const latestInfo = parseLatestDatasetPointer(await latestRes.json());
-      this.activeVersion = latestInfo.version;
 
       const manifestUrl = `${baseUrl}${latestInfo.manifestUrl}`;
       this.updateSyncStatus({ manifestUrl });
@@ -187,6 +191,7 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
       }
 
       await this.activateRemoteDatasetVersion(manifest.version);
+      this.activeVersion = manifest.version;
 
       console.log(`[H3 Tile Streamer] Manifest connected! Dataset Version: ${manifest.version}, Schema: ${manifest.schemaVersion}`);
 
@@ -220,7 +225,9 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
 
   public async ensureCoverageAround(latitude: number, longitude: number): Promise<RailwayCoverageResult> {
     const cellId = this.h3Tiler.latLonToCellId(latitude, longitude);
-    this.updateSyncStatus({ currentCellId: cellId });
+    if (this.syncStatus.currentCellId !== cellId) {
+      this.updateSyncStatus({ currentCellId: cellId, nearbyTilesMissing: undefined });
+    }
 
     if (!this.activeBaseUrl || !this.activeVersion) {
       return {
@@ -230,14 +237,19 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
       };
     }
 
+    const version = this.activeVersion;
     try {
       const coverageCells = this.h3Tiler.coverageCellIds(latitude, longitude, 1);
       await Promise.all(coverageCells.map((coverageCellId) => this.loadTile(coverageCellId)));
 
-      this.updateSyncStatus({
-        status: this.currentState,
-        loadedTileCount: this.loadedCells.size,
-      });
+      if (this.activeVersion === version && this.syncStatus.currentCellId === cellId) {
+        this.updateSyncStatus({
+          status: this.currentState,
+          loadedTileCount: this.loadedCells.size,
+          nearbyTilesMissing: coverageCells.every((id) => this.missingCells.has(id)),
+          errorMessage: undefined,
+        });
+      }
 
       return {
         state: this.currentState,
@@ -245,6 +257,10 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
         loadedTileCount: this.loadedCells.size,
       };
     } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      if (this.activeVersion === version && this.syncStatus.currentCellId === cellId) {
+        this.updateSyncStatus({ nearbyTilesMissing: undefined, errorMessage });
+      }
       console.warn(`[H3 Tile Streamer Error ${cellId}]:`, err);
       captureRuntimeError(err, 'dataset-tile-fetch', { cellId });
       addRuntimeBreadcrumb('railglance.dataset', 'Railway tile fetch failed', { cellId }, 'warning');
@@ -252,13 +268,13 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
         state: 'error',
         cellId,
         loadedTileCount: this.loadedCells.size,
-        errorMessage: err instanceof Error ? err.message : String(err),
+        errorMessage,
       };
     }
   }
 
   private async loadTile(cellId: string): Promise<void> {
-    if (this.loadedCells.has(cellId)) return;
+    if (this.loadedCells.has(cellId) || this.missingCells.has(cellId)) return;
     const requestVersion = this.activeVersion;
     if (!requestVersion || !this.activeBaseUrl) return;
     const requestKey = `${requestVersion}:${cellId}`;
@@ -269,7 +285,7 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
       const tileUrl = `${this.activeBaseUrl}/datasets/v${requestVersion}/h3/6/${cellId}.json`;
       const res = await this.fetchWithStatus(tileUrl, 'lastTileFetchStatus');
       if (res.status === 404) {
-        if (this.activeVersion === requestVersion) this.loadedCells.add(cellId);
+        if (this.activeVersion === requestVersion) this.missingCells.add(cellId);
         return;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status} on H3 tile ${cellId}`);
@@ -360,6 +376,7 @@ export class DexieRailwayDatabase extends Dexie implements RailwayDataRepository
       });
     }
 
+    this.missingCells.clear();
     this.loadedCells = new Set(
       (await this.remoteTiles.where('datasetVersion').equals(version).toArray()).map((tile) => tile.cellId)
     );
