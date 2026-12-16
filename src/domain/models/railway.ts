@@ -25,6 +25,8 @@ export type Station = {
   id: string;
   lineId: string;
   name: string;
+  /** Original N02 station identity retained across branch decomposition. */
+  mlitStationCode?: string;
   sequence: number;
   latitude: number;
   longitude: number;

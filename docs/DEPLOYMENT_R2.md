@@ -55,7 +55,7 @@ export MLIT_N02_DIR="/path/to/N02-23/UTF-8" # 必須
 
 `MLIT_N02_DIR` には国土交通省「国土数値情報 鉄道データ N02-23」の
 `N02-23_RailroadSection.geojson` と `N02-23_Station.geojson` を置きます。2020年度以降の同データは
-CC BY 4.0 です。合成した路線名は使用せず、駅・線形・出典を GeoJSON から変換します。
+CC BY 4.0 です。駅・線形・出典を GeoJSON から変換します。
 
 ### 2.2 データセット生成 ＆ デプロイの実行
 
@@ -64,7 +64,7 @@ pnpm deploy:r2
 ```
 
 このコマンドにより以下が自動実行されます：
-1. 品質ゲートを通過した関東圏・東海道線沿線（大阪〜関東）のデータセットの ETL ビルド (`pnpm build:data`)
+1. 関東・東海・関西を通る路線の全区間と従来範囲をビルドし、生成タイル上の全対象駅と接続を検証（`pnpm build:data`、`pnpm verify:data`、Python 3 が必要）。詳細は[対象路線と検証方法](regional-railway-coverage.md)を参照。
 2. デプロイ前の配備ゲート検証（下記 2.3）
 3. `dist/railway-dataset/v${DATASET_VERSION}/*` の H3 タイル・マニフェストを R2 へ長期キャッシュ付き送信 (`Cache-Control: public, max-age=31536000, immutable`)
 4. 最後に `/datasets/latest.json` をアトミック切り替え送信 (`Cache-Control: public, max-age=300, must-revalidate`)

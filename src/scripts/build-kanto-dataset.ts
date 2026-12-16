@@ -134,7 +134,7 @@ export async function buildKantoDataset(
     version,
     schemaVersion,
     generatedAt: new Date().toISOString(),
-    area: 'Kanto and Osaka–Nagoya–Kanto Tokaido corridor; only lines passing station, polyline, and topology quality gates',
+    area: 'Full N02-23 passenger lines intersecting Kanto, Tokai or Kansai, plus legacy coverage; only lines passing station, polyline, and topology quality gates',
     sources: sourceIds,
     // Deploy tooling refuses to publish a dataset that was not built from the official MLIT source.
     mlitSourced: sourceIds.includes(MLIT_SOURCE_ID),
