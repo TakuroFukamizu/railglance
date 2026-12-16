@@ -98,6 +98,11 @@ export class AppController {
   private isConnectingEvenG2 = false;
   private renderTickInFlight = false;
   private renderTickPending = false;
+  /**
+   * Bumped whenever a location update is about to change the navigation state. A render tick
+   * that awaited across a bump holds a journey, segment and clock from before that update.
+   */
+  private locationEpoch = 0;
 
   // Location provider lifecycle serialization.
   // - `locationLifecycle` is a never-rejecting tail promise used as a FIFO queue so that
@@ -503,6 +508,7 @@ export class AppController {
     }
 
     // 4. Immediate Speed Estimation (Un-blocked by network)
+    this.locationEpoch++;
     const speedState = this.speedEstimator.update(sample, match, trackProgress);
 
     // 5. Estimate journey state & recover status if valid GPS returned
@@ -549,6 +555,15 @@ export class AppController {
 
   private async onRenderTick(): Promise<void> {
     const now = Date.now();
+    const epoch = this.locationEpoch;
+    // A location update during one of the awaits below moved the navigation state on: this
+    // frame would predict with a clock older than that fix (rewinding it) or publish a journey
+    // built from the previous fix over the newer one. Drop it; the next tick renders fresh.
+    const superseded = () => {
+      if (epoch === this.locationEpoch) return false;
+      this.renderTickPending = true;
+      return true;
+    };
 
     // Check speed & DR estimate during render tick
     const currentRouteId = this.speedEstimator.getNavStateEstimator().getState().routeId;
@@ -558,18 +573,23 @@ export class AppController {
         ? await this.repository.findSegmentsNear(this.latestSample.latitude, this.latestSample.longitude, 2000)
         : [];
 
-    this.currentFullSpeedState = await this.speedEstimator.getEstimateAtAsync(now, availableSegments);
+    if (superseded()) return;
+    const estimate = await this.speedEstimator.getEstimateAtAsync(now, availableSegments);
+    if (superseded()) return;
+    this.currentFullSpeedState = estimate;
 
     const currentSeg = this.speedEstimator.getNavStateEstimator().getCurrentSegment();
 
     // Update journey state during DR
-    this.currentJourney = await this.journeyEstimator.update(
+    const journey = await this.journeyEstimator.update(
       this.latestSample,
       this.currentMatch,
       this.currentFullSpeedState,
       this.currentFullSpeedState.navState,
       currentSeg
     );
+    if (superseded()) return;
+    this.currentJourney = journey;
     this.speedEstimator.getNavStateEstimator().setDirection(
       this.toNavigationDirection(this.currentJourney.direction)
     );

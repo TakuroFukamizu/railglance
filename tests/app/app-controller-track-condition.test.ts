@@ -166,4 +166,75 @@ describe('AppController track condition', () => {
     await (controller as any).onRenderTick();
     expect(render.mock.calls.at(-1)?.[0].segment.trackGeometryText).toBe('');
   });
+
+  describe('a location update landing while a render tick awaits', () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => { resolve = r; });
+      return { promise, resolve };
+    }
+
+    async function setup(hold: 'getStationsByLine' | 'getSegmentsByRoute') {
+      let armed: ReturnType<typeof deferred<any>> | null = null;
+      const held: RailwayDataRepository = {
+        ...repository,
+        getStationsByLine: async (lineId) =>
+          hold === 'getStationsByLine' && armed ? armed.promise.then(() => stations) : repository.getStationsByLine(lineId),
+        getSegmentsByRoute: async (routeId) =>
+          hold === 'getSegmentsByRoute' && armed ? armed.promise.then(() => [segment]) : repository.getSegmentsByRoute(routeId),
+      };
+      const render = vi.fn<(model: HudViewModel) => Promise<void>>().mockResolvedValue(undefined);
+      const controller = new AppController(
+        { start: vi.fn(), stop: vi.fn() },
+        { match: vi.fn().mockResolvedValue(match), reset: vi.fn() } as any,
+        new JourneyStateEstimator(held, DEFAULT_TRACKING_CONFIG),
+        held,
+        { connect: async () => true, render, clear: vi.fn(), getLastImageResult: () => 'none' },
+        new EstimationLogger(),
+        DEFAULT_TRACKING_CONFIG
+      );
+      await controller.onLocationUpdate(sample(1_000));
+      await controller.onLocationUpdate(sample(2_000));
+      return {
+        controller,
+        render,
+        arm: () => { armed = deferred(); return armed; },
+        disarm: () => { armed = null; },
+      };
+    }
+
+    it('drops the stale frame instead of overwriting the newer journey', async () => {
+      const { controller, render, arm, disarm } = await setup('getStationsByLine');
+      vi.spyOn(Date, 'now').mockReturnValue(2_100);
+      const gate = arm();
+      const tick = (controller as any).onRenderTick();
+      await new Promise((r) => setTimeout(r, 0));
+      disarm();
+      await controller.onLocationUpdate(sample(2_500));
+      const fresh = (controller as any).currentJourney;
+      const rendersBefore = render.mock.calls.length;
+
+      gate.resolve(undefined);
+      await tick;
+
+      expect((controller as any).currentJourney).toBe(fresh);
+      expect(render.mock.calls.length).toBe(rendersBefore);
+    });
+
+    it('does not rewind the prediction clock with the stale tick\'s time', async () => {
+      const { controller, arm, disarm } = await setup('getSegmentsByRoute');
+      vi.spyOn(Date, 'now').mockReturnValue(2_100);
+      const gate = arm();
+      const tick = (controller as any).onRenderTick();
+      await new Promise((r) => setTimeout(r, 0));
+      disarm();
+      await controller.onLocationUpdate(sample(2_800));
+
+      gate.resolve(undefined);
+      await tick;
+
+      const navState = (controller as any).speedEstimator.getNavStateEstimator().getState();
+      expect(navState.lastPredictionTimestampMs).toBe(2_800);
+    });
+  });
 });
